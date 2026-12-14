@@ -65,7 +65,7 @@ function coalesceBundle(d: D, subscriber: string, findingId: string, product: st
   const pending = rows<{ id: string; payload_ciphertext: Buffer }>(
     d,
     `SELECT id,payload_ciphertext FROM alert_queue WHERE subscriber_id=? AND kind IN ('digest','new_subscriber')
-     AND status IN ('queued','held') AND attempts=0 AND message_ciphertext IS NULL ORDER BY created_at`,
+     AND status='queued' AND attempts=0 AND message_ciphertext IS NULL ORDER BY created_at`,
     subscriber,
   );
   if (!pending.length) return false;
@@ -83,11 +83,12 @@ function coalesceBundle(d: D, subscriber: string, findingId: string, product: st
     const dedupe = [subscriber, ...unique].join(':');
     run(
       d,
-      `DELETE FROM alert_queue WHERE subscriber_id=? AND id!=? AND dedupe_key=? AND kind='alert'
-       AND status IN ('queued','held') AND attempts=0 AND message_ciphertext IS NULL`,
+      `DELETE FROM alert_queue WHERE id IN (
+         SELECT q.id FROM alert_queue q JOIN findings f ON f.id=q.finding_id
+         WHERE q.subscriber_id=? AND q.kind='alert' AND q.attempts=0 AND q.message_ciphertext IS NULL
+           AND q.status IN ('queued','held') AND f.product_key=?)`,
       subscriber,
-      row.id,
-      dedupe,
+      product,
     );
     run(
       d,
@@ -171,6 +172,25 @@ function cap(d: D, id: string) {
 export async function weeklyCap(d: D, id: string) {
   return cap(d, id);
 }
+function unionFinding(d: D, ids: string[], findingId: string) {
+  const incoming = one<{ product_key: string; rowid: number }>(
+    d,
+    'SELECT product_key,rowid FROM findings WHERE id=?',
+    findingId,
+  );
+  if (!incoming) return;
+  const index = ids.findIndex(
+    (existing) =>
+      one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', existing)?.product_key ===
+      incoming.product_key,
+  );
+  if (index < 0) {
+    ids.push(findingId);
+    return;
+  }
+  const current = one<{ rowid: number }>(d, 'SELECT rowid FROM findings WHERE id=?', ids[index]);
+  if (current && current.rowid < incoming.rowid) ids[index] = findingId;
+}
 export function releaseDigests(d: D) {
   for (const { subscriber_id: id } of rows<{ subscriber_id: string }>(
     d,
@@ -184,6 +204,14 @@ export function releaseDigests(d: D) {
        WHERE i.subscriber_id=?`,
       id,
     ).map((f) => f.finding_id);
+    for (const row of rows<{ payload_ciphertext: Buffer }>(
+      d,
+      `SELECT payload_ciphertext FROM alert_queue WHERE subscriber_id=? AND status='held'
+       AND kind IN ('digest','new_subscriber')`,
+      id,
+    )) {
+      for (const findingId of JSON.parse(open(d, row.payload_ciphertext)) as string[]) unionFinding(d, ids, findingId);
+    }
     run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='held'", id);
     enqueue(d, id, ids, 'digest');
     run(d, 'DELETE FROM digest_items WHERE subscriber_id=?', id);

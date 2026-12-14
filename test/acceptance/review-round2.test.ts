@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { rakuten, sample, setup, start } from './support.js';
+import { rakuten, sample, setup, start, yahoo } from './support.js';
 import { Telegram } from '../../src/adapters/telegram.js';
 import type { HttpClient } from '../../src/adapters/ports.js';
 import type { CoreDependencies } from '../../src/core/contracts.js';
@@ -8,6 +8,19 @@ import { day, notify, one, run, site } from '../../src/core/shared.js';
 
 function stock<T extends { subject: string }>(messages: T[]) {
   return messages.filter(m => m.subject === 'Neutonic Japan stock alert');
+}
+function yahooOffer(store: string, t: number, price = 5000) {
+  const s = sample(yahoo, {}, t);
+  s.page.product_id = store + '/drink';
+  s.page.requested_url = s.page.final_url = s.page.final_url.replace('/shop/', '/' + store + '/');
+  s.page.price_jpy = price;
+  s.page.evidence_price = '￥' + price.toLocaleString('en-US');
+  s.html = s.html
+    .replaceAll('/shop/', '/' + store + '/')
+    .replace('"id":"shop"', '"id":"' + store + '"')
+    .replaceAll('5000', String(price))
+    .replace('￥5,000', s.page.evidence_price);
+  return s;
 }
 async function offer(h: ReturnType<typeof setup>, price: number) {
   const s = sample(undefined, {}, +h.d.now());
@@ -264,6 +277,70 @@ it('merges a later change into an unattempted new-subscriber alert', async () =>
   expect(alerts[0]!.text).toContain('5500 JPY');
   expect(alerts[0]!.text.match(/5500 JPY/g)).toHaveLength(1);
   expect(h.count('alert_deliveries')).toBe(1);
+});
+
+it('keeps a product offered while a digest is held and sends both in one email', async () => {
+  const h = setup();
+  await h.subscribe();
+  for (const price of [5000, 5500, 6050, 6655]) {
+    h.advance(1000);
+    await offer(h, price);
+    await h.flush();
+  }
+  expect(h.count('alert_deliveries')).toBe(3);
+  expect(h.count('digest_items')).toBe(1);
+  h.advance(7 * day);
+  for (const store of ['alpha', 'beta', 'gamma']) {
+    h.advance(1000);
+    await h.make(yahooOffer(store, +h.d.now())).submit();
+  }
+  releaseDigests(h.d);
+  await h.flush();
+  expect(h.count('alert_queue', "kind='digest' AND status='held'")).toBe(1);
+  expect(h.count('alert_deliveries')).toBe(6);
+  h.advance(1000);
+  await h.make(sample(rakuten, {}, +h.d.now())).submit();
+  await h.flush();
+  h.advance(7 * day);
+  releaseDigests(h.d);
+  await h.flush();
+  const combined = stock(h.d.email.messages).filter(m => m.text.includes('rakuten.co.jp'));
+  expect(combined).toHaveLength(1);
+  expect(combined[0]!.text.match(/^amazon\.co\.jp$/gm)).toHaveLength(1);
+  expect(combined[0]!.text.match(/^rakuten\.co\.jp$/gm)).toHaveLength(1);
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(1);
+  expect(h.count('alert_deliveries', "kind='digest'")).toBe(1);
+});
+
+it('sends one email and one delivery when a budget-deferred alert joins an open digest', async () => {
+  const h = setup();
+  await h.subscribe();
+  for (const price of [5000, 5500, 6050, 6655]) {
+    h.advance(1000);
+    await offer(h, price);
+    await h.flush();
+  }
+  expect(h.count('alert_deliveries')).toBe(3);
+  h.advance(7 * day);
+  h.d.config.resendDailyLimit = 0;
+  h.advance(1000);
+  await h.make(sample(yahoo, {}, +h.d.now())).submit();
+  await h.flush();
+  expect(h.count('alert_queue', "kind='digest' AND status='queued' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
+  expect(h.count('alert_queue', "kind='alert' AND status='queued' AND attempts=0 AND message_ciphertext IS NULL AND last_error_code='provider_capacity'")).toBe(1);
+  h.advance(1000);
+  await h.make(yahooOffer('shop', +h.d.now(), 5500)).submit();
+  h.d.config.resendDailyLimit = 95;
+  h.advance(day);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(4);
+  const text = alerts.at(-1)!.text;
+  expect(text.match(/5500 JPY/g)).toHaveLength(1);
+  expect(text.match(/^shopping\.yahoo\.co\.jp$/gm)).toHaveLength(1);
+  expect(text).not.toContain('5000 JPY');
+  expect(h.count('alert_deliveries')).toBe(4);
+  expect(h.count('alert_deliveries', 'sent_at>' + (start + 7 * day))).toBe(1);
 });
 
 it('lists only the last day of failures in the daily digest', async () => {
