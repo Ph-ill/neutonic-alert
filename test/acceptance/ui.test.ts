@@ -23,6 +23,8 @@ function client() {
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.body).toContain(expected);
     if (!url.startsWith('/admin')) expect(res.body).toContain(footer);
     return res.body;
@@ -119,12 +121,28 @@ it('guards HTML review and exposes escaped snapshots before override', async () 
   const h = client();
   const { auth, id } = await adminFixture(h);
   await h.visit('/admin', 'Access denied', 403);
-  await h.visit('/admin', 'Review queue', 200, undefined, auth);
+  const notice = '<noscript><p>Review actions require the admin script.';
+  expect(await h.visit('/admin', 'Review queue', 200, undefined, auth)).toContain(notice);
   const url = '/admin/snapshots/' + id;
   await h.visit(url, 'Access denied', 403);
   const body = await h.visit(url, 'Type OVERRIDE', 200, undefined, auth);
+  expect(body).toContain(notice);
   expect(body).toContain('&lt;script&gt;');
   expect(body).not.toContain('<script>alert');
+});
+it('rejects form-encoded admin actions even with valid access', async () => {
+  const h = client();
+  const { auth, id } = await adminFixture(h);
+  const res = await h.app.inject({
+    method: 'POST',
+    url: '/admin/actions',
+    headers: { ...headers, ...auth, 'content-type': 'application/x-www-form-urlencoded' },
+    payload: new URLSearchParams({ action: 'reject', findingId: id }).toString(),
+  });
+  expect(res.statusCode).toBe(415);
+  expect(res.headers['content-type']).toContain('application/json');
+  expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+  expect(res.headers['x-frame-options']).toBe('DENY');
 });
 it('limits animations to users who allow motion', async () => {
   const css = (await setup().app.inject({ url: '/assets/shop.css' })).body;
@@ -149,11 +167,12 @@ it('leaves API requests JSON by default and when HTML is excluded', async () => 
   }
 });
 
-const out = process.env.UI_SHOTS;
-if (out)
-  it('captures Chromium comparisons against actual routes', async () => {
+it(
+  'checks layout, motion and keyboard controls in Chromium',
+  async () => {
+    const out = process.env.UI_SHOTS;
     const { chromium } = await import('playwright');
-    await mkdir(out, { recursive: true });
+    if (out) await mkdir(out, { recursive: true });
     const browser = await chromium.launch();
     try {
       for (const width of [1280, 360, 430]) {
@@ -190,7 +209,7 @@ if (out)
             }
             return issues;
           });
-          if (width !== 430)
+          if (out && width !== 430)
             await page.screenshot({
               path: out + '/' + name + '-' + (width === 1280 ? 'desktop' : '360') + '.png',
               fullPage: true,
@@ -274,4 +293,6 @@ if (out)
     } finally {
       await browser.close();
     }
-  }, 120000);
+  },
+  120000,
+);

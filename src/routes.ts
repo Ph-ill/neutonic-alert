@@ -46,7 +46,12 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
   });
   app.addHook('onRequest', async (r, reply) => {
     if (r.url !== '/healthz')
-      reply.headers({ 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+      reply.headers({
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'X-Frame-Options': 'DENY',
+      });
   });
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_r, body, done) =>
     done(null, Object.fromEntries(new URLSearchParams(String(body)))),

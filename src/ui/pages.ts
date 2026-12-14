@@ -32,7 +32,9 @@ export function page(title: string, body: string, style = '', displayCans = fals
 <link rel="stylesheet" href="/assets/shop.css">
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
-<main><div class="panel">${heading(title)}${body}</div>${displayCans ? cans : ''}</main>
+<main><div class="panel">${heading(title)}
+${admin ? '<noscript><p>Review actions require the admin script. Enable JavaScript and reload this page.</p></noscript>' : ''}
+${body}</div>${displayCans ? cans : ''}</main>
 <footer>${
     admin
       ? 'Admin only'

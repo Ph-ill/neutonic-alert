@@ -10,6 +10,7 @@ Use Node **22.24.0** (`nvm use` selects Node 22), npm and a native build toolcha
 
 ```sh
 npm ci
+npx playwright install chromium
 cp .env.example .env
 # Fill required entries; set DATABASE_PATH=./data/neutonic.db and SNAPSHOT_DIRECTORY=./data/snapshots locally.
 node --env-file=.env --import=tsx src/main.ts
@@ -29,10 +30,9 @@ Open `/` for signup, `/privacy` for retention and contact details, `/terms` for 
 
 The app serves its own styles, artwork, Fredoka font and admin script. The signup challenge uses [Cloudflare’s required hosted Turnstile script](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/). Configure the public site key and matching secret together. The widget appears when interaction is needed.
 
-To replay the UI flows locally with mock providers and capture PNGs for [visual comparison](docs/mockups/candy/contact-sheet.png), run the following commands. The browser test blocks external requests, exercises the admin override, checks reduced motion and target sizes, and checks horizontal overflow at 360, 430 and 1280 pixels.
+To replay the UI flows locally with mock providers and capture PNGs for [visual comparison](docs/mockups/candy/contact-sheet.png), set `UI_SHOTS` as shown below. The browser test runs as part of `npm test` and only saves screenshots when this variable is set. It blocks external requests, exercises the admin override, checks reduced motion and target sizes, and checks horizontal overflow at 360, 430 and 1280 pixels.
 
 ```sh
-npx playwright install chromium
 UI_SHOTS=/tmp/ui-shots npx vitest run test/acceptance/ui.test.ts
 ```
 
