@@ -82,3 +82,40 @@ it.each([['12缶', 12, '12 cans'], ['6本', 6, '6 bottles'], ['2パック', 2, '
     expect(h.d.telegram.messages).toEqual([expect.stringContaining('\n' + expected)]);
   },
 );
+
+it.each([false, true])('unchanged checks preserve one email and Telegram intent (failed first attempt: %s)', async (failFirst) => {
+  const h = setup();
+  await h.subscribe();
+  run(h.d, 'UPDATE subscribers SET new_subscriber_alerted_at=?', +h.d.now());
+  const intent = await h.make().submit();
+  const attempts: { text: string; idempotencyKey: string }[] = [];
+  const send = h.d.email.send.bind(h.d.email);
+  h.d.email.send = async m => {
+    attempts.push(m);
+    if (failFirst && attempts.length === 1) throw Error('Provider accepted but response lost');
+    return send(m);
+  };
+  if (failFirst) {
+    h.d.telegram.result = { ok: false, reason: 'delivery_failed', attempts: 4 };
+    await h.flush();
+    h.d.telegram.result = { ok: true };
+    // Retry a failed Telegram job, as after operator recovery. The adapter's own
+    // four network attempts also use the same frozen public message.
+    run(h.d, "UPDATE admin_jobs SET status='queued' WHERE kind='telegram'");
+  }
+  h.advance(60000);
+  const newer = await h.make().submit();
+  expect(newer).not.toBe(intent);
+  await h.flush();
+  await h.flush();
+  expect(h.count('alert_deliveries')).toBe(1);
+  expect(h.d.email.messages.slice(1)).toHaveLength(1);
+  const text = h.d.email.messages[1]!.text;
+  expect(text).toContain('5000 JPY\n12 cans');
+  expect(text).toContain('/' + (failFirst ? intent : newer));
+  if (failFirst) expect(attempts[1]).toMatchObject({ text: attempts[0]!.text, idempotencyKey: attempts[0]!.idempotencyKey });
+  expect(h.d.telegram.messages).toHaveLength(failFirst ? 2 : 1);
+  expect(new Set(h.d.telegram.messages).size).toBe(1);
+  expect(h.d.telegram.messages[0]).toContain('5000 JPY\n12 cans');
+  expect(h.count('admin_jobs', "kind='telegram' AND status='sent'")).toBe(1);
+});

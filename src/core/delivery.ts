@@ -13,8 +13,16 @@ const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN pro
  JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND
  NOT EXISTS (SELECT 1 FROM findings later WHERE later.product_key=f.product_key AND later.rowid>f.rowid
  AND (later.outcome IN ('not_in_stock','delisted') OR later.decision='overridden')) AND
- ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND s.latest_finding_id=f.id)
+ ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
+// The queued finding identifies the transition. New evidence can refresh its contents
+// until the first attempt, without changing the intent or provider idempotency key.
+function evidence(d: D, id: string) {
+  const intent = one<Finding>(d, eligible + ' AND f.id=?', id);
+  if (!intent || intent.decision === 'overridden') return intent;
+  return one<Finding>(d, eligible + ` AND f.id=(SELECT latest_finding_id FROM product_state
+    WHERE product_key=(SELECT product_key FROM findings WHERE id=?))`, id);
+}
 function publicText(f: Finding) {
   const { price, flavors, pack, packUnit } = JSON.parse(f.evidence_json);
   return [
@@ -54,7 +62,7 @@ export function initialAlerts(d: D) {
   const ids = rows<Finding>(
     d,
     eligible +
-      " AND f.decision='approved' AND s.latest_verified_in_stock_at>=? AND NOT EXISTS (SELECT 1 FROM flags WHERE finding_id=f.id)",
+      " AND s.latest_finding_id=f.id AND f.decision='approved' AND s.latest_verified_in_stock_at>=? AND NOT EXISTS (SELECT 1 FROM flags WHERE finding_id=f.id)",
     t - 2 * day,
   ).map((f) => f.id);
   if (!ids.length) return;
@@ -100,10 +108,13 @@ export function releaseDigests(d: D) {
 export async function sendQueuedTelegram(d: D, id: string) {
   const job = 'telegram:' + id;
   if (!run(d, "UPDATE admin_jobs SET status='sending' WHERE id=? AND status='queued'", job)) return;
-  const f = one<Finding>(d, eligible + ' AND f.id=?', id);
+  const f = evidence(d, id);
+  const saved = one<{ message_text: string | null }>(d, 'SELECT message_text FROM admin_jobs WHERE id=?', job)?.message_text;
+  const text = saved ?? (f ? publicText(f) : null);
+  if (text) run(d, 'UPDATE admin_jobs SET message_text=? WHERE id=?', text, job);
   let ok = true;
   try {
-    if (f) ok = (await d.telegram.sendMessage(publicText(f))).ok;
+    if (f && text) ok = (await d.telegram.sendMessage(text)).ok;
   } catch {
     ok = false;
   }
@@ -116,6 +127,7 @@ interface Job {
   contact_ciphertext: Buffer;
   unsubscribe_ciphertext: Buffer;
   payload_ciphertext: Buffer;
+  message_ciphertext: Buffer | null;
   channel: string;
   kind: string;
   attempts: number;
@@ -196,14 +208,13 @@ export async function sendQueuedEmail(d: D, id: string) {
       run(d, 'DELETE FROM alert_queue WHERE id=?', id);
       return;
     }
-    items = (payload as string[]).flatMap((key) =>
-      rows<Finding>(
-        d,
-        eligible + ' AND f.id=?' + (j.kind === 'new_subscriber' ? ' AND s.latest_verified_in_stock_at>=?' : ''),
-        key,
-        ...(j.kind === 'new_subscriber' ? [t - 2 * day] : []),
-      ),
-    );
+    items = (payload as string[]).flatMap((key) => {
+      const f = evidence(d, key);
+      if (!f) return [];
+      if (j.kind === 'new_subscriber' && !one(d, `SELECT 1 FROM product_state
+        WHERE latest_finding_id=? AND latest_verified_in_stock_at>=?`, f.id, t - 2 * day)) return [];
+      return [f];
+    });
     if (!items.length) {
       run(d, 'DELETE FROM alert_queue WHERE id=?', id);
       return;
@@ -228,6 +239,13 @@ export async function sendQueuedEmail(d: D, id: string) {
       : '\nReply unsubscribe is unsupported.\n' +
         d.config.postalAddress +
         '\nUnofficial fan alert page, not affiliated with Neutonic');
+  if (j.message_ciphertext) {
+    const frozen = JSON.parse(open(d, j.message_ciphertext)) as { text: string; items: Finding[] };
+    text = frozen.text;
+    items = frozen.items;
+  } else {
+    run(d, 'UPDATE alert_queue SET message_ciphertext=? WHERE id=?', seal(d, JSON.stringify({ text, items })), id);
+  }
   run(
     d,
     "UPDATE alert_queue SET status='sending',first_attempt_at=coalesce(first_attempt_at,?),attempts=attempts+1 WHERE id=?",
@@ -256,7 +274,7 @@ export async function sendQueuedEmail(d: D, id: string) {
     if (
       !run(
         d,
-        "UPDATE alert_queue SET status='sent',sent_at=?,payload_ciphertext=? WHERE id=?",
+        "UPDATE alert_queue SET status='sent',sent_at=?,message_ciphertext=NULL,payload_ciphertext=? WHERE id=?",
         sent,
         Buffer.alloc(0),
         id,
