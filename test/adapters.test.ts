@@ -59,6 +59,35 @@ describe('req 11 Telegram provider decision', () => {
     expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'sent-unknown', attempts: 1 });
     expect(accepted).toBe(1); expect(sleep).not.toHaveBeenCalled();
   });
+  it('retries connect and DNS failures with the same backoff', async () => {
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']) {
+      const http = vi.fn<HttpClient>().mockRejectedValue(Object.assign(new Error('fetch failed'), { cause: { code } }));
+      const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
+      expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'delivery_failed', attempts: 4 });
+      expect(http).toHaveBeenCalledTimes(4);
+      expect(sleep.mock.calls.flat()).toEqual([1000, 2000, 4000]);
+    }
+  });
+  it('does not retry timeout, abort, reset, broken pipe, or an unreadable 2xx body', async () => {
+    const lost = [
+      Object.assign(new Error('timeout'), { name: 'TimeoutError' }),
+      Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } }),
+      Object.assign(new Error('fetch failed'), { cause: { code: 'EPIPE' } }),
+    ];
+    for (const error of lost) {
+      const http = vi.fn<HttpClient>().mockRejectedValue(error);
+      const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
+      expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'sent-unknown', attempts: 1 });
+      expect(http).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    }
+    const http = vi.fn<HttpClient>().mockResolvedValue(new Response('not-json', { status: 200 }));
+    const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
+    expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'sent-unknown', attempts: 1 });
+    expect(http).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
   it('recovers from HTTP and API failures without extra attempts', async () => {
     const http = vi.fn<HttpClient>().mockResolvedValueOnce(json({}, 500)).mockResolvedValueOnce(json({ ok: false })).mockResolvedValueOnce(json({ ok: true }));
     const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();

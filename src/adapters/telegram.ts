@@ -1,11 +1,18 @@
 import type { HttpClient, Sleep, TelegramPort, TelegramResult } from './ports.js';
+const connectFailure = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+function causeCode(error: unknown) {
+  if (typeof error !== 'object' || !error || !('cause' in error)) return;
+  const code = (error as { cause?: { code?: unknown } }).cause?.code;
+  return typeof code === 'string' ? code : undefined;
+}
 export class Telegram implements TelegramPort {
   constructor(private readonly token: string, private readonly chatId: string,
     private readonly http: HttpClient = fetch,
     private readonly sleep: Sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {}
   async sendMessage(publicAlertText: string): Promise<TelegramResult> {
-    // Definitive HTTP or API rejections retry. A timeout or lost response may
-    // already have been accepted, so that attempt is not repeated.
+    // HTTP, API, connect, and DNS failures are definitive non-delivery and retry.
+    // A timeout, abort, reset, broken pipe, or unreadable 2xx body may already
+    // have been accepted, so that attempt is not repeated.
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const response = await this.http(`https://api.telegram.org/bot${this.token}/sendMessage`, {
@@ -16,11 +23,12 @@ export class Telegram implements TelegramPort {
         try {
           accepted = response.ok && (await response.json() as { ok?: boolean }).ok === true;
         } catch {
-          return { ok: false, reason: 'sent-unknown', attempts: attempt + 1 };
+          if (response.ok) return { ok: false, reason: 'sent-unknown', attempts: attempt + 1 };
         }
         if (accepted) return { ok: true };
-      } catch {
-        return { ok: false, reason: 'sent-unknown', attempts: attempt + 1 };
+      } catch (error) {
+        if (!connectFailure.has(causeCode(error) ?? ''))
+          return { ok: false, reason: 'sent-unknown', attempts: attempt + 1 };
       }
       if (attempt < 3) await this.sleep(1000 * 2 ** attempt);
     }
