@@ -113,8 +113,8 @@ export const unsubscribe = () =>
   );
 export const unsubscribed = () =>
   page(
-    'Unsubscribed',
-    `<p>You won’t get any more alerts.<br>Your contact details were deleted.</p>${mascot('wave')}`,
+    'Unsubscribe request',
+    `<p>If your link was valid, we stopped your alerts and deleted your contact details.</p>${mascot('wave')}`,
     'leave success',
   );
 export const instructions = () =>
@@ -138,7 +138,11 @@ export function flag(product?: { retailer: string; page_json: string }) {
   );
 }
 export const thanks = () =>
-  page('Thanks!', `<p>We got your report<br>and will check this alert.</p>${mascot('thumb')}`, 'success');
+  page(
+    'Thanks!',
+    `<p>If your link was valid, we received your report and will check this alert.</p>${mascot('thumb')}`,
+    'success',
+  );
 export const problem = (code: number) =>
   code === 429
     ? page(

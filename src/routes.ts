@@ -14,10 +14,10 @@ import {
   adminSnapshot,
   authenticateAdmin,
   flagFinding,
-  flagPage,
+  flagProduct,
 } from './core/admin.js';
 import { acceptReport, authenticateBot, botStatus, bounded, maxSnapshot, storeSnapshot } from './core/bot.js';
-import { fail, limit, one } from './core/shared.js';
+import { fail, limit, result } from './core/shared.js';
 const header = (r: FastifyRequest, k: string) => String(r.headers[k] ?? '');
 const fields = (obj: unknown) => (obj ?? {}) as Record<string, string>;
 const str = (x: unknown) => (typeof x === 'string' ? x : '');
@@ -70,7 +70,7 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
       {
         contact,
         turnstileToken: str(data.turnstileToken),
-        smsConsent: !wantsHtml(r) || data.consent === 'yes',
+        smsConsent: data.consent === 'yes',
       },
       context(r),
     );
@@ -102,16 +102,9 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
   );
   app.get('/f/:token/:findingId', (r, res) => {
     if (!limit(d, 'ip', context(r).ip, 'flag', 30)) fail(429);
-    const id = fields(r.params).findingId!;
-    return send(res, flagPage(d, fields(r.params).token!, id), () =>
-      ui.flag(
-        one(
-          d,
-          'SELECT retailer,page_json FROM findings JOIN products ON products.key=findings.product_key WHERE findings.id=?',
-          id,
-        ),
-      ),
-    );
+    if (!wantsHtml(r)) return result(200, 'Report wrong alert');
+    const { token, findingId } = fields(r.params);
+    return html(res, ui.flag(flagProduct(d, token!, findingId!)));
   });
   app.post('/f/:token/:findingId', (r, res) =>
     send(res, flagFinding(d, fields(r.params).token!, fields(r.params).findingId!, context(r)), ui.thanks),

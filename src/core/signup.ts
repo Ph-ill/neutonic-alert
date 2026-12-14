@@ -38,7 +38,7 @@ export async function queueSignup(
     return result(400, 'Verification failed, please try again');
   const contact = classifyContact(input.contact, d.config.smsEnabled);
   if ('error' in contact) return result(400, contact.error);
-  if (contact.channel === 'sms' && input.smsConsent === false)
+  if (contact.channel === 'sms' && input.smsConsent !== true)
     return result(400, 'Please agree to SMS terms or use email.');
   const net = hmac(d, network(c.ip));
   if (!limit(d, 'network', net, 'send', 20, day, false)) fail(429);

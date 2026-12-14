@@ -212,16 +212,24 @@ export async function adminAction(d: D, actor: AdminIdentity, input: Action) {
     return result(200, 'Saved');
   })();
 }
-export async function flagPage(_d: D, _token: string, _id: string) {
-  return result(200, 'Report wrong alert');
-}
-export async function flagFinding(d: D, token: string, id: string, c: RequestContext) {
-  if (!limit(d, 'ip', c.ip, 'flag', 30)) fail(429);
-  const sub = one<{ id: string }>(
+function confirmedSubscriber(d: D, token: string) {
+  return one<{ id: string }>(
     d,
     "SELECT id FROM subscribers WHERE unsubscribe_hmac=? AND status='confirmed'",
     hmac(d, token),
   );
+}
+export function flagProduct(d: D, token: string, id: string) {
+  if (!confirmedSubscriber(d, token)) return;
+  return one<{ retailer: string; page_json: string }>(
+    d,
+    'SELECT retailer,page_json FROM findings JOIN products ON products.key=findings.product_key WHERE findings.id=?',
+    id,
+  );
+}
+export async function flagFinding(d: D, token: string, id: string, c: RequestContext) {
+  if (!limit(d, 'ip', c.ip, 'flag', 30)) fail(429);
+  const sub = confirmedSubscriber(d, token);
   if (sub && one(d, 'SELECT 1 FROM findings WHERE id=?', id)) {
     if (!limit(d, 'contact', sub.id, 'flag', 10, day)) fail(429);
     d.db.transaction(() => {

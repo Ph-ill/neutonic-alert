@@ -103,6 +103,14 @@ it('shows SMS consent and enter-code only for enabled phone signups', async () =
   await visit('/api/signup', '6-digit code', 202, { contact, consent: 'yes' });
   await visit('/api/confirm-code', 'If your code is valid', 200, { contact, code: '123456' });
 });
+it('hides the product card for a pending subscriber', async () => {
+  const h = client();
+  await h.signup();
+  await h.flush();
+  const token = h.d.email.messages[0]!.unsubscribeUrl!.split('/').pop()!;
+  const id = await h.make().submit();
+  expect(await h.visit('/f/' + token + '/' + id, 'Report this alert')).not.toContain('class="item"');
+});
 it('renders Japanese evidence, reports a finding, then unsubscribes only on POST', async () => {
   const h = client();
   const token = await h.subscribe();
@@ -110,11 +118,17 @@ it('renders Japanese evidence, reports a finding, then unsubscribes only on POST
   const url = '/f/' + token + '/' + id;
   await h.visit(url, 'ニュートニック バラエティパック 12缶');
   expect(h.count('flags')).toBe(0);
-  await h.visit(url, 'We got your report', 200, {});
+  const report = 'If your link was valid, we received your report';
+  const invalid = '/f/invalid/' + id;
+  const generic = await h.visit(invalid, 'Report this alert');
+  expect(generic).not.toContain('class="item"');
+  expect(await h.visit(invalid, report, 200, {})).toBe(await h.visit(url, report, 200, {}));
   expect(h.count('flags')).toBe(1);
   await h.visit('/u/' + token, 'Stop getting');
   expect(h.count('subscribers')).toBe(1);
-  await h.visit('/u/' + token, 'Unsubscribed', 200, {});
+  const leave = 'If your link was valid, we stopped your alerts';
+  expect(await h.visit('/u/invalid', leave, 200, {})).toBe(await h.visit('/u/' + token, leave, 200, {}));
+  expect(await h.visit(url, 'Report this alert')).toBe(generic);
   expect(h.count('subscribers')).toBe(0);
 });
 it('guards HTML review and exposes escaped snapshots before override', async () => {
@@ -254,10 +268,12 @@ it(
         await go('/f/' + leave.split('/').pop() + '/' + id);
         await shot('flag');
         await submit('Report this alert');
+        await page.getByText('If your link was valid, we received your report').waitFor();
         await shot('flag-result');
         await go(leave);
         await shot('unsubscribe');
         await submit('Unsubscribe');
+        await page.getByText('If your link was valid, we stopped your alerts').waitFor();
         await shot('unsubscribed');
         for (const name of ['privacy', 'terms', 'admin', 'unsubscribe']) {
           await go('/' + name);
