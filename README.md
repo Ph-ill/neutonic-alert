@@ -21,7 +21,20 @@ npm run build
 
 The service binds port **80**. Local OS policy must allow your non-root user to bind that port; the Compose example sets the container namespace's unprivileged port threshold. `/healthz` returns `{"ok":true}`. `npm run dev` uses tsx watch; export the environment first (it does not automatically load .env). `npm start` starts the compiled service.
 
-Tests use in-memory SQLite, temporary snapshot directories, fake providers, the [unaltered captures](test/fixtures/README.md) and synthetic DOM variants. Global fetch is blocked in tests except for explicit mocks. The rendered browser comparison and the UI, operations and live provider checks remain TODO. Numbered SQL migrations run once per database. File databases use WAL and foreign keys. Contact data and unsubscribe tokens use AES-256-GCM with HMAC lookup.
+Tests use in-memory SQLite, temporary snapshot directories, fake providers, the [unaltered captures](test/fixtures/README.md) and synthetic DOM variants. Global fetch is blocked in tests except for explicit mocks. Final visual sign-off, operations and live provider checks remain manual. Numbered SQL migrations run once per database. File databases use WAL and foreign keys. Contact data and unsubscribe tokens use AES-256-GCM with HMAC lookup.
+
+## Browser UI
+
+Open `/` for signup, `/privacy` for retention and contact details, `/terms` for SMS terms and `/unsubscribe` for instructions. An explicit `Accept: text/html` selects server-rendered pages on signup, code confirmation, personal links, admin dashboard and snapshot routes. JSON remains the default on those routes. Admin writes use the existing JSON-only endpoint. The warning dialog opens from the escaped snapshot.
+
+The app serves its own styles, artwork, Fredoka font and admin script. The signup challenge uses [Cloudflare’s required hosted Turnstile script](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/). Configure the public site key and matching secret together. The widget appears when interaction is needed.
+
+To replay the UI flows locally with mock providers and capture PNGs for [visual comparison](docs/mockups/candy/contact-sheet.png), run the following commands. The browser test blocks external requests, exercises the admin override, checks reduced motion and target sizes, and checks horizontal overflow at 360, 430 and 1280 pixels.
+
+```sh
+npx playwright install chromium
+UI_SHOTS=/tmp/ui-shots npx vitest run test/acceptance/ui.test.ts
+```
 
 ## API handoff
 
@@ -39,6 +52,7 @@ Copy [.env.example](.env.example); no usable secrets are provided. Startup fails
 | --- | --- |
 | `DATA_KEY`, `LOOKUP_KEY` | Independent 32-byte hex keys: AES-256-GCM and HMAC lookup |
 | `BOT_BEARER_TOKEN`, `BOT_HMAC_SECRET` | Bearer at least 32 non-whitespace characters; HMAC key 32 bytes hex |
+| `TURNSTILE_SITE_KEY` | Public site key for the signup widget |
 | `TURNSTILE_SECRET_KEY` | Siteverify secret, at least 32 non-whitespace characters |
 | `RESEND_API_KEY` | Resend sending credential, `re_…` |
 | `RESEND_SUPPRESSION_READ_TOKEN` | Separate suppression-read credential, `re_…` |
@@ -69,4 +83,3 @@ Before launch Boglim records the 28 GB disk budget, takes a pre-deploy backup, c
 - The provider decision is settled: Resend replaces superseded Cloudflare email prose, including suppression sync. All email classes share a persistent UTC daily budget (`RESEND_DAILY_LIMIT`, default 95 of the provider's 100, leaving margin for a send in flight at midnight). Capacity defers a new send until midnight without counting a failed attempt. A retry of a possibly accepted idempotency key within 24 hours reuses its original reservation and does not take a second day's slot. The 80/day confirmation product cap is separate.
 - Storage sizes use 2 MiB per upload and 12 GiB hard cap (80% = 9.6 GiB). The plan writes MB/GB without declaring binary/decimal units; this scaffold records the binary-unit assumption for run B.
 - Supplied curl captures are source fixtures, not the required rendered dry-run matrix. Both Yahoo title/offer parsers must verify these unrelated products structurally; the Neutonic brand gate still rejects them. Rakuten rendered price and Amazon Japan in-stock price selectors remain unconfirmed.
-- Run B should replace TODO signatures if needed while preserving the report snake_case wire contract, streamed snapshot limits, fixed-work signup response, bot isolation and all test expectations. No retailer-fetching client, UI or SMS delivery implementation is included.

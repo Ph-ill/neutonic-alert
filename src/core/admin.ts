@@ -59,11 +59,11 @@ export async function authenticateAdmin(d: D, assertion: string | undefined): Pr
     fail(403);
   }
 }
-export function review(d: D, failedSince?: number) {
+export function review(d: D, failedSince?: number, includeEvidence = false) {
   return {
     findings: rows(
       d,
-      `SELECT f.id, f.product_key,f.failed_rules_json,s.stale,s.flagged,s.suppressed,s.suppression_reason FROM findings f JOIN product_state s USING(product_key)
+      `SELECT ${includeEvidence ? 'f.page_json,f.decision,f.verification,' : ''} f.id, f.product_key,f.failed_rules_json,s.stale,s.flagged,s.suppressed,s.suppression_reason FROM findings f JOIN product_state s USING(product_key)
  WHERE f.decision='undecided' AND f.verification='unverified' OR (s.flagged OR s.stale OR s.suppressed) AND f.rowid=(SELECT max(newest.rowid) FROM findings newest WHERE newest.product_key=f.product_key) OR f.outcome='error' AND f.captured_at>=?`,
       now(d) - day,
     ),
@@ -89,8 +89,8 @@ export function review(d: D, failedSince?: number) {
           ),
   };
 }
-export async function adminDashboard(d: D, _actor: AdminIdentity) {
-  const pending = review(d);
+export async function adminDashboard(d: D, _actor: AdminIdentity, includeEvidence = false) {
+  const pending = review(d, undefined, includeEvidence);
   return {
     review: pending,
     failures: pending.failures,
@@ -98,9 +98,11 @@ export async function adminDashboard(d: D, _actor: AdminIdentity) {
       d,
       'SELECT f.*,s.stale,s.flagged,s.suppressed,s.suppression_reason FROM findings f JOIN product_state s USING(product_key) ORDER BY f.rowid DESC LIMIT 500',
     ),
-    overrides: rows(d, 'SELECT * FROM overrides'),
+    overrides: rows<{
+      finding_id: string; actor: string; created_at: number; failed_rules_json: string; subscribers_reached: number;
+    }>(d, 'SELECT * FROM overrides'),
     searches: rows(d, 'SELECT * FROM retailer_runs ORDER BY rowid DESC LIMIT 100'),
-    known: rows(d, 'SELECT * FROM known_products'),
+    known: rows<{ key: string; url: string }>(d, 'SELECT * FROM known_products'),
   };
 }
 export async function adminSnapshot(d: D, actor: AdminIdentity, id: string) {
@@ -109,7 +111,7 @@ export async function adminSnapshot(d: D, actor: AdminIdentity, id: string) {
   run(d, 'INSERT OR REPLACE INTO snapshot_views VALUES (?,?,?)', actor.subject, id, now(d));
   return {
     ...result(200, html.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
-    warning: one(d, 'SELECT failed_rules_json FROM findings WHERE id=?', id),
+    warning: one<{ failed_rules_json: string }>(d, 'SELECT failed_rules_json FROM findings WHERE id=?', id),
   };
 }
 interface Action {

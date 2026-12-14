@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 export interface Config {
   cloudflaredIp: string; adminEmail: string; postalAddress: string;
   dataKey: Buffer; lookupKey: Buffer; botBearerToken: string; botHmacSecret: Buffer;
+  turnstileSiteKey: string;
   turnstileSecretKey: string; resendApiKey: string; resendSuppressionReadToken: string;
   telegramBotToken: string; telegramChatId: string; accessAudience: string; accessTeamDomain: string;
   resendDailyLimit: number;
@@ -44,7 +45,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // 95 of the provider's 100/day, leaving margin for a send still in flight at midnight.
   const resendDailyLimit = Number(env.RESEND_DAILY_LIMIT ?? 95);
   if (!Number.isSafeInteger(resendDailyLimit) || resendDailyLimit < 1) throw new Error('Malformed RESEND_DAILY_LIMIT');
+  const turnstileSiteKey = required('TURNSTILE_SITE_KEY');
+  if (!/^[a-zA-Z0-9_-]{10,100}$/.test(turnstileSiteKey)) throw new Error('Malformed TURNSTILE_SITE_KEY');
   const config: Config = {
+    turnstileSiteKey,
     cloudflaredIp, adminEmail, postalAddress: env.POSTAL_ADDRESS?.trim() ?? '',
     dataKey: key('DATA_KEY'), lookupKey: key('LOOKUP_KEY'), botBearerToken: secret('BOT_BEARER_TOKEN'),
     botHmacSecret: key('BOT_HMAC_SECRET'), turnstileSecretKey: secret('TURNSTILE_SECRET_KEY'),

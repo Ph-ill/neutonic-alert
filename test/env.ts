@@ -4,6 +4,7 @@ export const validEnv = (): NodeJS.ProcessEnv => ({
   LOOKUP_KEY: 'cd'.repeat(32),
   BOT_HMAC_SECRET: 'ef'.repeat(32),
   BOT_BEARER_TOKEN: 'b'.repeat(40),
+  TURNSTILE_SITE_KEY: 'test-public-site-key',
   TURNSTILE_SECRET_KEY: 't'.repeat(40),
   RESEND_API_KEY: 're_' + 'r'.repeat(32),
   RESEND_SUPPRESSION_READ_TOKEN: 're_' + 's'.repeat(32),

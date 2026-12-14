@@ -28,12 +28,18 @@ function network(ip: string) {
     .map((x) => parseInt(x, 16))
     .join(':');
 }
-export async function queueSignup(d: D, input: { contact: string; turnstileToken: string }, c: RequestContext) {
+export async function queueSignup(
+  d: D,
+  input: { contact: string; turnstileToken: string; smsConsent?: boolean },
+  c: RequestContext,
+) {
   if (!limit(d, 'ip', c.ip, 'signup', 5)) fail(429);
   if (!(await d.turnstile.verify(input.turnstileToken, c.ip)))
     return result(400, 'Verification failed, please try again');
   const contact = classifyContact(input.contact, d.config.smsEnabled);
   if ('error' in contact) return result(400, contact.error);
+  if (contact.channel === 'sms' && input.smsConsent === false)
+    return result(400, 'Please agree to SMS terms or use email.');
   const net = hmac(d, network(c.ip));
   if (!limit(d, 'network', net, 'send', 20, day, false)) fail(429);
   run(
