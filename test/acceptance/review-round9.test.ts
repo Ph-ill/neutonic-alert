@@ -101,3 +101,22 @@ it('keeps the reservation when unsubscribe wins a race with an ambiguous respons
   expect(h.count('overrides', 'subscribers_reached=0')).toBe(1);
   expect(h.count('email_budget', "job_key='alert_queue:" + id + "'")).toBe(1);
 });
+
+it.each([400, 401, 403, 422])('frees capacity and reports Resend %i after unsubscribe', async status => {
+  const h = setup();
+  const token = await h.subscribe();
+  await h.make().submit();
+  const id = queued(h);
+  rejectStock(h, status);
+  const reject = h.d.email.send;
+  h.d.email.send = async m => {
+    await h.app.inject({ method: 'POST', url: '/u/' + token });
+    return reject(m);
+  };
+  await sendQueuedEmail(h.d, id);
+  expect(h.count('subscribers')).toBe(0);
+  expect(h.count('alert_queue')).toBe(0);
+  expect(h.count('pending_products')).toBe(0);
+  expect(h.count('email_budget', "job_key='alert_queue:" + id + "'")).toBe(0);
+  expect(h.count('admin_jobs', "id='rejected:" + id + "'")).toBe(1);
+});
