@@ -1,3 +1,4 @@
+import { eye, eyeDefs } from './eye.js';
 import type { Config } from '../config.js';
 import type { ReportPage } from '../core/contracts.js';
 
@@ -21,8 +22,12 @@ function heading(title: string) {
     .join(' ');
   return `<h1 aria-label="${escape(title)}"><span aria-hidden="true">${letters}</span></h1>`;
 }
-const cans = `<div class="cans" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map((i) => `<i class="can${i}"></i>`).join('')}</div>`;
+const flavours = ['Tropical Ice', 'Strawberry Lemonade', 'Wild Citrus', 'Blue Raspberry', 'Orange Sunrise', 'White Peach'];
+const cans = `<div class="cans" aria-hidden="true">${flavours.map((name, i) =>
+  `<i class="can${i}">${eye}<span>${name.replace(' ', '<br>')}</span></i>`,
+).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
+  const expressive = style.includes('success') || style.includes('slow');
   const admin = style.includes('admin');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -32,7 +37,8 @@ export function page(title: string, body: string, style = '', displayCans = fals
 <link rel="stylesheet" href="/assets/shop.css">
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
-<main><div class="panel">${heading(title)}
+${displayCans || expressive || style.includes('landing') ? eyeDefs : ''}
+<main><div class="panel">${expressive ? eye : ''}${heading(title)}
 ${admin ? '<noscript><p>Review actions require the admin script. Enable JavaScript and reload this page.</p></noscript>' : ''}
 ${body}</div>${displayCans ? cans : ''}</main>
 <footer>${
@@ -53,7 +59,8 @@ export function landing(config: Config, error = '', contact = '') {
     'Neutonic is back in Japan?',
     `
   <form action="/api/signup" method="post">
-    <label for="contact">${sms ? 'Email or phone number' : 'Email address'}</label>
+    <div class="contact-heading">${eye}<div><span>Stock alerts</span>
+    <label for="contact">${sms ? 'Email or phone number' : 'Email address'}</label></div></div>
     <input id="contact" name="contact" required maxlength="254" placeholder="you@example.com"
       ${sms ? 'autocomplete="username"' : 'autocomplete="email" inputmode="email"'} autocapitalize="none" spellcheck="false"
       value="${escape(contact)}" ${error ? 'aria-invalid="true" aria-describedby="problem" autofocus' : ''}>
@@ -147,7 +154,7 @@ export const problem = (code: number) =>
   code === 429
     ? page(
         'Whoa, slow down!',
-        `<strong>429</strong><p>Too many tries.<br>Please wait a bit and try again.</p>${mascot('dizzy')}`,
+        `<strong class="badge">429</strong><span class="tab">Error</span><p>Too many tries.<br>Please wait a bit and try again.</p>${mascot('dizzy')}`,
         'error slow',
       )
     : page(

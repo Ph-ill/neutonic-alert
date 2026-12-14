@@ -215,6 +215,12 @@ it(
             const issues: string[] = [];
             if (document.documentElement.scrollWidth > innerWidth) issues.push('overflow');
             if (document.getAnimations().length) issues.push('motion');
+            for (const eye of document.querySelectorAll('.eye')) {
+              if (!eye.getClientRects().length) continue;
+              const gaze = eye.querySelector('.gaze')!;
+              if (!gaze.getBoundingClientRect().width || getComputedStyle(gaze).transform !== 'none')
+                issues.push('eye should be open and centred');
+            }
             for (const el of document.querySelectorAll('input,button,a,summary')) {
               const box = el.getBoundingClientRect();
               if (!box.width || el.closest('dialog:not([open])')) continue;
@@ -258,6 +264,9 @@ it(
         await shot('signup-error');
         await signup('a@example.test');
         await shot('check-inbox');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        expect(await page.locator('.panel > .eye .squint').isVisible()).toBe(true);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await h.flush();
         const mail = h.d.email.messages[0]!;
         await go(new URL(mail.text.split('\n')[1]!).pathname);
@@ -302,8 +311,20 @@ it(
         await page.getByText('Too many tries.', { exact: false }).waitFor();
         await shot('error-429');
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const animation = (selector: string) =>
+          page.locator(selector).evaluate((el) => getComputedStyle(el).animationName);
+        expect(await animation('.slow .gaze')).toBe('glance');
         await go('/');
         expect(await page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
+        expect(await animation('.contact-heading .blink')).toBe('blink');
+        expect(await page.locator('.cans .eye').count()).toBe(6);
+        await page.locator('#contact').focus();
+        const gaze = page.locator('.contact-heading .gaze');
+        const transform = () => gaze.evaluate((el) => getComputedStyle(el).transform);
+        await expect.poll(transform).not.toBe('none');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        expect(await transform()).toBe('none');
+        expect(await animation('.contact-heading .blink')).toBe('none');
         await page.close();
       }
     } finally {

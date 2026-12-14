@@ -28,7 +28,7 @@ function review(f: Review) {
     pending && 'unverified',
   ].filter(Boolean);
   return `<article>
-    <details><summary>${escape(f.product_key.split(':')[0])} – ${state.join(', ') || escape(p.outcome)}</summary>
+    <details><summary>${escape(f.product_key.split(':')[0])} <span class="badge">${state.join(', ') || escape(p.outcome)}</span></summary>
     <p>${escape(p.title)} · ${escape(p.seller)}<br>${escape(f.product_key)}</p>
     <p>Failed rules — ${rules(f.failed_rules_json)}</p>
     <pre tabindex="0" aria-label="Finding evidence">${escape(JSON.stringify(p, null, 2))}</pre></details>

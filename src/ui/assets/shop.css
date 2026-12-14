@@ -1,4 +1,9 @@
 @font-face {
+  font-family: 'DM Serif Display';
+  src: url(dm-serif-display-latin-400-normal.woff2);
+  font-display: swap;
+}
+@font-face {
   font-family: Fredoka;
   src: url(fredoka-latin-600-normal.woff2);
   font-weight: 600;
@@ -83,8 +88,8 @@ h1 b {
     linear-gradient(160deg, color-mix(in srgb, var(--c), white 35%), var(--c) 46%, var(--edge) 110%);
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 -1px 0 #522416) drop-shadow(1px 0 0 #522416) drop-shadow(-1px 0 0 #522416)
-    drop-shadow(0 0.025em 0 var(--edge)) drop-shadow(0 0.035em 0 var(--edge))
+  filter: drop-shadow(0 -1px 0 #401d22) drop-shadow(1px 0 0 #401d22) drop-shadow(-1px 0 0 #401d22)
+    drop-shadow(0 1px 0 #401d22) drop-shadow(0 0.025em 0 var(--edge)) drop-shadow(0 0.035em 0 var(--edge))
     drop-shadow(0.015em 0.07em 0.045em #411a18ad);
   transform: rotate(var(--angle, -4deg)) scaleY(1.13);
 }
@@ -242,7 +247,7 @@ footer span {
   margin: auto 0;
 }
 .landing h1 {
-  font-size: min(7vw, 12.3svh, 100px);
+  font-size: min(7vw, 11.6svh, 100px);
   margin: 0 auto 0.12em;
   line-height: 1.01;
 }
@@ -250,7 +255,7 @@ footer span {
   width: min(100%, 45vw, 590px);
   margin: auto;
   gap: 0.27em;
-  font-size: clamp(20px, min(3.35vw, 6svh), 46px);
+  font-size: clamp(20px, min(3.35vw, 5.5svh), 46px);
 }
 .landing label {
   line-height: 1.05;
@@ -328,12 +333,82 @@ footer span {
 .slow .mascot {
   width: min(40vw, 21svh);
 }
+.eye-defs {
+  position: absolute;
+}
+.eye {
+  display: block;
+  width: 1.85em;
+  color: #0fb0c3;
+  filter: drop-shadow(0 3px 2px #67283466);
+}
+.panel > .eye {
+  width: clamp(50px, 9svh, 100px);
+  margin: -2.2em auto 0.25em;
+}
+.squint {
+  display: none;
+}
+.contact-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32em;
+  width: 100%;
+}
+.contact-heading > div,
+section h2 {
+  border-bottom: 3px solid;
+  border-image: linear-gradient(90deg, #925254, white, #97889b, #fff8dc, #905951) 1;
+}
+.contact-heading span {
+  display: block;
+  font: 400 max(12px, 0.36em)/1.3 Arial, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.27em;
+}
+h2, label:not(.consent) {
+  font-family: 'DM Serif Display', Georgia, serif;
+  font-weight: 400;
+}
+.landing label:not(.consent) {
+  display: block;
+  font-size: 0.96em;
+}
+.badge, .cans span {
+  display: inline-block;
+  color: #fff4df;
+  background: #232323;
+  border-radius: 100px;
+  padding: 0.25em 0.7em;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  line-height: 1.1;
+}
 .slow strong {
-  font-size: 3.7em;
-  line-height: 1;
-  text-shadow:
-    0 4px #8c4c29,
-    0 8px 8px #431e1777;
+  font-size: 1.6em;
+  padding: 0.1em 0.85em;
+}
+.tab, .tab::before {
+  clip-path: polygon(0 0,100% 0,100% 77%,50% 100%,0 77%);
+}
+.tab {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  margin: -1px auto 0;
+  width: 6em;
+  padding: 0.1em 0 0.35em;
+  font-size: 0.85em;
+  text-transform: uppercase;
+  background: #232323;
+}
+.tab::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 2px 2px;
+  background: var(--cream);
 }
 .notice {
   font-size: clamp(18px, 1.75vw, 26px);
@@ -354,36 +429,91 @@ footer span {
 .cans i,
 .mascot {
   display: block;
-  background-image: url(treats.webp);
   background-repeat: no-repeat;
   filter: drop-shadow(0 6px 4px #55241775);
   transform-origin: 50% 92%;
 }
 .cans i {
+  position: relative;
   width: 91%;
   aspect-ratio: 250/366;
-  background-size: 709.6% auto;
-  background-position: var(--x) 15.9%;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: 13%;
+}
+/* Retain just the raised pull tabs from the clay sprite. */
+.cans i::before,
+.cans i::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+}
+.cans i::before {
+  inset: 0;
+  background: url(treats.webp) var(--x) 15.9% / 709.6% auto no-repeat;
+  clip-path: inset(0 17% 80% round 0 0 50% 50% / 0 0 5% 5%);
+}
+.cans i::after {
+  inset: 15% 9% 5%;
+  border-radius: 20% 20% 23% 23% / 15% 15% 11% 11%;
+  background: url(grain.svg),
+    linear-gradient(90deg, #60232247, transparent 14%, #fff5 30%, transparent 60%, #54172a36 94%, #fff5),
+    linear-gradient(var(--top) 8%, var(--base) 80%);
+  box-shadow: inset 0 3px 4px #fff9, inset 0 -6px 6px #59262042, 0 3px #968681;
+  z-index: -2;
+}
+.cans .eye {
+  color: var(--iris);
+  width: 58%;
+  margin-bottom: 4%;
+}
+.cans span {
+  width: 78%;
+  font: 600 9.6cqi/1 Fredoka, sans-serif;
+  padding: 0.25em 0;
+  letter-spacing: 0;
 }
 .can0 {
   --x: 3.3%;
+  --top: #fff;
+  --base: #dedddd;
+  --iris: #0fb0c3;
 }
 .can1 {
   --x: 22%;
+  --top: #e3c554;
+  --base: #d96f83;
+  --iris: #db7085;
 }
 .can2 {
   --x: 40.6%;
+  --top: #e8d75d;
+  --base: #aec377;
+  --iris: #b1c777;
 }
 .can3 {
   --x: 59.2%;
+  --top: #84bcd4;
+  --base: #228bba;
+  --iris: #c6365d;
 }
 .can4 {
   --x: 77.8%;
+  --top: #ecc456;
+  --base: #e39526;
+  --iris: #e2a004;
 }
 .can5 {
   --x: 96.4%;
+  --top: #e0d4ce;
+  --base: #da9b82;
+  --iris: #dd9e83;
 }
 .mascot {
+  background-image: url(treats.webp);
   width: min(16vw, 25svh, 225px);
   aspect-ratio: 360/326;
   background-size: 492.78% auto;
@@ -512,7 +642,7 @@ dialog input {
     width: 78%;
   }
   .landing h1 {
-    font-size: clamp(24px, min(14vw, 7.9svh), 74px);
+    font-size: clamp(24px, min(14vw, 7svh), 74px);
     line-height: 1.02;
   }
   .landing:is(.error, .sms) h1,
@@ -529,6 +659,9 @@ dialog input {
     font-size: min(6.1vw, 38px);
     gap: 0.37em;
   }
+  .landing:not(.sms, .error) form {
+    margin-bottom: 3px;
+  }
   .landing:is(.sms, .error) form {
     width: 100%;
   }
@@ -537,8 +670,8 @@ dialog input {
     padding: 0.46em 0.55em;
     width: 100%;
   }
-  .landing label:not(.consent) {
-    font-size: 1.1em;
+  .contact-heading .eye {
+    width: 2.1em;
   }
   .landing [role='alert'] {
     font-size: 18px;
@@ -714,7 +847,36 @@ dialog input {
     transform: translateX(-5px) rotate(-1deg);
   }
 }
+@keyframes blink {
+  0%, 92%, 100% { transform: none; }
+  96% { transform: scaleY(0.04); }
+}
+@keyframes glance {
+  0%, 100% { transform: none; }
+  20%, 40% { transform: translate(-14px, 2px); }
+  60%, 80% { transform: translate(14px, -3px); }
+}
 @media (prefers-reduced-motion: no-preference) {
+  .contact-heading .blink, .slow .blink {
+    transform-origin: 50% 51%;
+    animation: blink 4.8s infinite;
+  }
+  .contact-heading .gaze {
+    transition: transform 0.22s ease-out;
+  }
+  form:has(#contact:focus) .gaze {
+    transform: translate(10px, 9px);
+  }
+  .slow .gaze {
+    animation: glance 3s infinite;
+  }
+  .success .panel > .eye .blink {
+    display: none;
+  }
+  .success .panel > .eye .squint {
+    display: block;
+  }
+
   @view-transition {
     navigation: auto;
   }
