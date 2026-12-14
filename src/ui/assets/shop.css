@@ -408,7 +408,6 @@ section h2 {
   position: relative;
   width: 96%;
   aspect-ratio: 250/366;
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -447,22 +446,23 @@ section h2 {
   width: 37%;
   margin-bottom: 5%;
 }
-.cans span {
-  /* Fit longer flavours without shrinking the height of the letters. */
-  white-space: nowrap;
-  transform: scaleX(var(--fit, 1));
-  font-size: 24cqi;
-  font-weight: 600;
-  line-height: 0.94;
-  color: white;
+.flavour {
+  width: 100%;
+  overflow: visible;
+  transform: scaleX(var(--fit));
+  font: 700 22px Fredoka, sans-serif;
+  letter-spacing: 0.015em;
+  text-anchor: middle;
+  fill: white;
   text-shadow:
-    0 0.06em 0.035em var(--bevel),
-    0 0.1em 0.12em var(--bevel);
+    0 0.065em 0.045em var(--bevel),
+    0 -0.025em 0.035em #fffc,
+    0 0.12em 0.15em var(--bevel);
 }
 .can0 {
   --shade: #718fa799;
   --bevel: #678595;
-  --fit: 0.76;
+  --fit: 0.84;
   --x: 3.3%;
   --top: #fff;
   --base: #dedddd;
@@ -470,7 +470,7 @@ section h2 {
 }
 .can1 {
   --bevel: #bc5066;
-  --fit: 0.61;
+  --fit: 0.66;
   --x: 22%;
   --top: #e3c554;
   --base: #d96f83;
@@ -478,7 +478,7 @@ section h2 {
 }
 .can2 {
   --bevel: #778d39;
-  --fit: 0.73;
+  --fit: 0.86;
   --x: 40.6%;
   --top: #e8d75d;
   --base: #aec377;
@@ -486,7 +486,7 @@ section h2 {
 }
 .can3 {
   --bevel: #166c9c;
-  --fit: 0.65;
+  --fit: 0.71;
   --x: 59.2%;
   --top: #84bcd4;
   --base: #228bba;
@@ -494,7 +494,7 @@ section h2 {
 }
 .can4 {
   --bevel: #bd7117;
-  --fit: 0.8;
+  --fit: 0.86;
   --x: 77.8%;
   --top: #ecc456;
   --base: #e39526;
@@ -503,7 +503,7 @@ section h2 {
 .can5 {
   --shade: #bc68483d;
   --bevel: #b76b50;
-  --fit: 0.81;
+  --fit: 0.88;
   --x: 96.4%;
   --top: #e0d4ce;
   --base: #da9b82;

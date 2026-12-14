@@ -23,9 +23,19 @@ function heading(title: string) {
   return `<h1 aria-label="${escape(title)}"><span aria-hidden="true">${letters}</span></h1>`;
 }
 const flavours = ['Tropical Ice', 'Strawberry Lemonade', 'Wild Citrus', 'Blue Raspberry', 'Orange Sunrise', 'White Peach'];
-const cans = `<div class="cans">${flavours.map((name, i) =>
-  `<div class="can can${i}" role="img" aria-label="${name}">${eye}<span>${name.replace(' ', '<br>')}</span></div>`,
-).join('')}</div>`;
+function can(name: string, index: number) {
+  const arc = `flavour-${index}`;
+  const lines = name.split(' ').map((word, row) =>
+    `<text transform="translate(0 ${row * 22})"><textPath href="#${arc}" startOffset="50%">${word}</textPath></text>`,
+  );
+  // Extend the baseline past the viewBox for long words compressed by --fit.
+  return `<div class="can can${index}" role="img" aria-label="${name}">${eye}
+    <svg class="flavour" viewBox="0 0 100 46" aria-hidden="true">
+      <defs><path id="${arc}" d="M-30 13 Q50 29 130 13"/></defs>
+      ${lines.join('')}
+    </svg></div>`;
+}
+const cans = `<div class="cans">${flavours.map(can).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
   const expressive = style.includes('success') || style.includes('slow');
   const admin = style.includes('admin');

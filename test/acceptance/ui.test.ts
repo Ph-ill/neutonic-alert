@@ -250,28 +250,38 @@ it(
         }
         await go('/');
         await shot('landing');
-        const labels = await page.locator('.can span').evaluateAll((spans) =>
-          spans.map((span) => {
-            const style = getComputedStyle(span);
-            const label = span.getBoundingClientRect();
-            const eye = span.previousElementSibling!.getBoundingClientRect();
-            const can = span.parentElement!.getBoundingClientRect();
+        const labels = await page.locator('.can').evaluateAll((cans) =>
+          cans.map((can) => {
+            const face = can.getBoundingClientRect();
+            const eye = can.querySelector('.eye')!.getBoundingClientRect();
+            const label = can.querySelector('.flavour')!;
+            const style = getComputedStyle(label);
+            const lines = [...label.querySelectorAll('text')];
+            const boxes = lines.map((line) => line.getBoundingClientRect());
             return {
-              lines: Math.round(label.height / parseFloat(style.lineHeight)),
-              onFace: label.width <= can.width * 0.86,
+              name: can.getAttribute('aria-label'),
+              words: lines.map((line) => line.textContent),
+              curved: lines.every((line) => {
+                const count = line.getNumberOfChars();
+                const middle = line.getStartPositionOfChar(Math.floor(count / 2)).y;
+                return middle > line.getStartPositionOfChar(0).y && middle > line.getEndPositionOfChar(count - 1).y;
+              }),
+              onFace: boxes.every((box) => box.left >= face.left + face.width * 0.07 &&
+                box.right <= face.right - face.width * 0.07 && box.bottom <= face.bottom),
               bare: style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
-                style.boxShadow === 'none' && style.webkitTextStrokeWidth === '0px' &&
-                ['::before', '::after'].every((pseudo) => getComputedStyle(span, pseudo).content === 'none'),
-              fill: style.color,
+                style.boxShadow === 'none' && style.stroke === 'none',
+              fill: style.fill,
               shadow: style.textShadow,
-              dominant: label.width > eye.width && label.top >= eye.bottom,
+              dominant: boxes.some((box) => box.width > eye.width) && boxes.every((box) => box.top >= eye.bottom),
             };
           }),
         );
         expect(await page.locator('.cans').getByRole('img', { name: /.+/ }).count()).toBe(6);
         expect(labels).toHaveLength(6);
-        for (const { shadow, ...label } of labels) {
-          expect(label).toEqual({ lines: 2, onFace: true, bare: true, dominant: true, fill: 'rgb(255, 255, 255)' });
+        for (const { name, words, shadow, ...label } of labels) {
+          expect(words).toHaveLength(2);
+          expect(words.join(' ')).toBe(name);
+          expect(label, name!).toEqual({ curved: true, onFace: true, bare: true, dominant: true, fill: 'rgb(255, 255, 255)' });
           // Check the white fill against the bevel colour, before blur over the gradient.
           const rgb = shadow.match(/rgb\((\d+), (\d+), (\d+)\)/);
           expect(rgb).not.toBeNull();
