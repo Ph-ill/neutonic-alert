@@ -105,7 +105,7 @@ export function setup() {
   let t = start;
   const dir = mkdtempSync(tmpdir() + '/neutonic-');
   const d = {
-    config: loadConfig({ ...validEnv(), SNAPSHOT_DIRECTORY: dir }),
+    config: loadConfig({ ...validEnv(), CLOUDFLARED_IP: '127.0.0.1', SNAPSHOT_DIRECTORY: dir }),
     now: () => new Date(t),
     db: openDatabase(':memory:'),
     email: new FakeEmail(),
@@ -133,7 +133,7 @@ export function setup() {
     const msg = d.email.messages.findLast((x) => x.to === contact)!;
     const path = msg.text.split('\n')[1]!.replace(site, '');
     expect((await app.inject({ method: 'POST', url: path })).statusCode).toBe(200);
-    return msg.unsubscribeUrl.split('/').pop()!;
+    return msg.unsubscribeUrl!.split('/').pop()!;
   }
   function make(s = sample(amazon, {}, t), status: 'ok' | 'blocked' | 'error' = 'ok') {
     s.page.snapshot_sha256 = sha(s.html);

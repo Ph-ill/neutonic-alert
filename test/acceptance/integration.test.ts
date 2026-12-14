@@ -31,7 +31,7 @@ it('req 1, 2, 13 signup to unsubscribe and bounce resignup', async () => {
   await app.inject({ method: 'POST', url });
   expect(count('tokens')).toBe(0);
   expect((await botStatus(d)).check_needed).toBe(true);
-  const u = d.email.messages[0]!.unsubscribeUrl.replace(site, '');
+  const u = d.email.messages[0]!.unsubscribeUrl!.replace(site, '');
   await app.inject(u);
   expect(count('subscribers')).toBe(1);
   await app.inject({
@@ -413,4 +413,10 @@ it('req 7, 9 report rejection and missing known product', async () => {
   y.report.retailers[0]!.pages = [];
   await acceptReport(d, y.report);
   expect(count('findings', "failed_rules_json LIKE '%missing known%'")).toBe(1);
+});
+it('ignores spoofed forwarding headers from a direct peer', async () => {
+  const { d, signup } = setup();
+  d.config.cloudflaredIp = '10.0.0.1';
+  for (let i = 0; i < 6; i++)
+    expect((await signup('a@example.test', '192.0.2.' + i)).statusCode).toBe(i === 5 ? 429 : 202);
 });

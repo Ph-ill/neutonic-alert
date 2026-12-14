@@ -1,4 +1,4 @@
-export interface EmailMessage { to: string; subject: string; text: string; html: string; unsubscribeUrl: string; idempotencyKey: string }
+export interface EmailMessage { to: string; subject: string; text: string; html: string; unsubscribeUrl: string | null; idempotencyKey: string }
 export interface Suppression { id: string; email: string; origin: 'bounce' | 'complaint' | 'manual'; created_at: string }
 export interface EmailPort { send(message: EmailMessage): Promise<string>; readSuppressions(): Promise<Suppression[]> }
 /** Public alert text only: never contact details or personal links. */

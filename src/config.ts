@@ -1,5 +1,6 @@
+import { isIP } from 'node:net';
 export interface Config {
-  adminEmail: string; postalAddress: string;
+  cloudflaredIp: string; adminEmail: string; postalAddress: string;
   dataKey: Buffer; lookupKey: Buffer; botBearerToken: string; botHmacSecret: Buffer;
   turnstileSecretKey: string; resendApiKey: string; resendSuppressionReadToken: string;
   telegramBotToken: string; telegramChatId: string; accessAudience: string; accessTeamDomain: string;
@@ -35,10 +36,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   for (const [name, value] of [['RESEND_API_KEY', resendApiKey], ['RESEND_SUPPRESSION_READ_TOKEN', resendSuppressionReadToken]]) {
     if (!value || !/^re_[A-Za-z0-9_-]{10,}$/.test(value)) throw new Error(`Malformed ${name}`);
   }
+  const cloudflaredIp = env.CLOUDFLARED_IP?.trim() ?? '';
+  if (cloudflaredIp && !isIP(cloudflaredIp)) throw new Error('Malformed CLOUDFLARED_IP');
   const adminEmail = required('ADMIN_EMAIL').toLowerCase();
   if (!/^[^ @]+@[^ @]+[.][^ @]+$/.test(adminEmail)) throw new Error('Malformed ADMIN_EMAIL');
   const config: Config = {
-    adminEmail, postalAddress: env.POSTAL_ADDRESS?.trim() ?? '',
+    cloudflaredIp, adminEmail, postalAddress: env.POSTAL_ADDRESS?.trim() ?? '',
     dataKey: key('DATA_KEY'), lookupKey: key('LOOKUP_KEY'), botBearerToken: secret('BOT_BEARER_TOKEN'),
     botHmacSecret: key('BOT_HMAC_SECRET'), turnstileSecretKey: secret('TURNSTILE_SECRET_KEY'),
     resendApiKey, resendSuppressionReadToken, telegramBotToken, telegramChatId,

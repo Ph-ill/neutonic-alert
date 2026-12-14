@@ -1,5 +1,5 @@
 import type { CoreDependencies as D, SchedulerJob } from './contracts.js';
-import { day, hmac, hour, notify, now, one, retry, rows, run, site } from './shared.js';
+import { day, hmac, hour, notify, now, one, retry, rows, run } from './shared.js';
 import { initialAlerts, releaseDigests, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
 import {
   assess,
@@ -111,7 +111,7 @@ async function adminMail(d: D) {
         subject: j.kind,
         text: JSON.parse(j.payload_json).text,
         html: '',
-        unsubscribeUrl: site + '/admin',
+        unsubscribeUrl: null,
         idempotencyKey: j.id,
       });
       run(d, "UPDATE admin_jobs SET status='sent' WHERE id=?", j.id);

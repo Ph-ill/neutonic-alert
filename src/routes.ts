@@ -21,7 +21,7 @@ const str = (x: unknown) => (typeof x === 'string' ? x : '');
 export function registerCoreRoutes(app: FastifyInstance, d: D) {
   const context = (r: FastifyRequest) => {
     const ip = header(r, 'cf-connecting-ip');
-    return { ip: isIP(ip) ? ip : r.ip, now: d.now() };
+    return { ip: r.ip === d.config.cloudflaredIp && isIP(ip) ? ip : r.ip, now: d.now() };
   };
   const actor = (r: FastifyRequest) => authenticateAdmin(d, header(r, 'cf-access-jwt-assertion'));
   async function send(reply: FastifyReply, p: Promise<ActionResult>) {
@@ -34,8 +34,7 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
     reply.code(code).send({ error: 'Request rejected' });
   });
   app.addHook('onRequest', async (r, reply) => {
-    if (/^\/(?:c|u|f|admin)(?:\/|$)/.test(r.url))
-      reply.headers({ 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+    if (r.url !== '/healthz') reply.headers({ 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
   });
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_r, body, done) =>
     done(null, Object.fromEntries(new URLSearchParams(String(body)))),
@@ -76,7 +75,9 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
   );
   app.post('/admin/actions', async (r) => {
     const user = await actor(r);
-    if (!header(r, 'content-type').startsWith('application/json')) fail(415);
+    if (header(r, 'content-type').split(';')[0] !== 'application/json') fail(415);
+    if (!r.body || typeof r.body !== 'object' || Object.values(r.body).some((v) => typeof v !== 'string'))
+      fail(400);
     return adminAction(d, user, r.body as Parameters<typeof adminAction>[2]);
   });
   app.register(async (bot) => {

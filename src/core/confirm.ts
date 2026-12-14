@@ -42,6 +42,8 @@ export async function confirmCode(d: D, contact: string, code: string, c: Reques
       one(d, 'SELECT 1 FROM code_attempts WHERE contact_hmac=? AND blocked_until>?', hash, t)
     )
       return;
+    if (!one(d, "SELECT 1 FROM subscribers WHERE contact_hmac=? AND channel='sms' AND status='pending'", hash))
+      return;
     if (consume(d, hmac(d, hash + ':' + code), t, 'sms_code')) return;
     run(
       d,
