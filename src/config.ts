@@ -41,7 +41,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (cloudflaredIp && !isIP(cloudflaredIp)) throw new Error('Malformed CLOUDFLARED_IP');
   const adminEmail = required('ADMIN_EMAIL').toLowerCase();
   if (!/^[^ @]+@[^ @]+[.][^ @]+$/.test(adminEmail)) throw new Error('Malformed ADMIN_EMAIL');
-  const resendDailyLimit = Number(env.RESEND_DAILY_LIMIT ?? 100);
+  // 95 of the provider's 100/day, leaving margin for a send still in flight at midnight.
+  const resendDailyLimit = Number(env.RESEND_DAILY_LIMIT ?? 95);
   if (!Number.isSafeInteger(resendDailyLimit) || resendDailyLimit < 1) throw new Error('Malformed RESEND_DAILY_LIMIT');
   const config: Config = {
     cloudflaredIp, adminEmail, postalAddress: env.POSTAL_ADDRESS?.trim() ?? '',

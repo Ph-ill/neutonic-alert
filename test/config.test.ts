@@ -21,7 +21,7 @@ describe('req 29 startup config', () => {
 });
 
 it('loads a positive, configurable shared Resend budget', () => {
-  expect(loadConfig(validEnv()).resendDailyLimit).toBe(100);
+  expect(loadConfig(validEnv()).resendDailyLimit).toBe(95);
   expect(loadConfig({ ...validEnv(), RESEND_DAILY_LIMIT: '250' }).resendDailyLimit).toBe(250);
   for (const value of ['0', '-1', '1.5', 'bad', 'Infinity'])
     expect(() => loadConfig({ ...validEnv(), RESEND_DAILY_LIMIT: value })).toThrow('RESEND_DAILY_LIMIT');
