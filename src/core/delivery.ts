@@ -1,0 +1,288 @@
+import { randomUUID } from 'node:crypto';
+import type { CoreDependencies as D, Decision } from './contracts.js';
+import { day, hmac, limit, notify, now, one, open, retry, rows, run, seal, site } from './shared.js';
+
+interface Finding {
+  id: string;
+  retailer: string;
+  canonical_url: string;
+  decision: string;
+  evidence_json: string;
+}
+const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN products p ON p.key=f.product_key
+ JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND
+ ((f.decision='approved' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND s.latest_finding_id=f.id)
+ OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
+function publicText(f: Finding) {
+  const { price, flavors, pack } = JSON.parse(f.evidence_json);
+  return [
+    f.decision === 'overridden' ? 'Neutonic (manually verified)' : 'Neutonic',
+    f.retailer,
+    f.canonical_url,
+    flavors.join(', ') || 'Flavor not listed',
+    price + ' JPY',
+    pack ? pack + ' cans' : 'Pack size not listed',
+  ].join('\n');
+}
+function enqueue(d: D, subscriber: string, ids: string[], kind: string) {
+  const t = now(d);
+  run(
+    d,
+    `INSERT OR IGNORE INTO alert_queue(id,subscriber_id,finding_id,kind,created_at,due_at,payload_ciphertext,dedupe_key)
+ VALUES (?,?,?,?,?,?,?,?)`,
+    randomUUID(),
+    subscriber,
+    ids[0],
+    kind,
+    t,
+    t,
+    seal(d, JSON.stringify(ids)),
+    [subscriber, ...ids].join(':'),
+  );
+}
+export function queueAlerts(d: D, id: string, decision: Decision) {
+  if (!decision.alert || decision.flagged || decision.state.suppressed) return;
+  for (const s of rows<{ id: string }>(d, "SELECT id FROM subscribers WHERE status='confirmed'")) {
+    enqueue(d, s.id, [id], 'alert');
+  }
+  notify(d, 'telegram', id, 'telegram:' + id);
+}
+export function initialAlerts(d: D) {
+  const t = now(d);
+  const ids = rows<Finding>(
+    d,
+    eligible +
+      " AND f.decision='approved' AND s.latest_verified_in_stock_at>=? AND NOT EXISTS (SELECT 1 FROM flags WHERE finding_id=f.id)",
+    t - 2 * day,
+  ).map((f) => f.id);
+  if (!ids.length) return;
+  for (const s of rows<{ id: string }>(
+    d,
+    "SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL",
+  )) {
+    enqueue(d, s.id, ids, 'new_subscriber');
+    run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', t, s.id);
+  }
+}
+function cap(d: D, id: string) {
+  const t = now(d),
+    row = one<{ sent_at: number }>(
+      d,
+      'SELECT sent_at FROM alert_deliveries WHERE subscriber_id=? AND sent_at>? ORDER BY sent_at DESC LIMIT 1 OFFSET 2',
+      id,
+      t - 7 * day,
+    );
+  return { allowed: !row, nextAllowedAt: new Date(row ? row.sent_at + 7 * day : t) };
+}
+export async function weeklyCap(d: D, id: string) {
+  return cap(d, id);
+}
+export function releaseDigests(d: D) {
+  for (const { subscriber_id: id } of rows<{ subscriber_id: string }>(
+    d,
+    'SELECT DISTINCT subscriber_id FROM digest_items',
+  )) {
+    if (!cap(d, id).allowed) continue;
+    const ids = rows<{ finding_id: string }>(
+      d,
+      'SELECT finding_id FROM digest_items WHERE subscriber_id=?',
+      id,
+    ).map((f) => f.finding_id);
+    run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='held'", id);
+    enqueue(d, id, ids, 'digest');
+    run(d, 'DELETE FROM digest_items WHERE subscriber_id=?', id);
+  }
+}
+export async function sendQueuedTelegram(d: D, id: string) {
+  const job = 'telegram:' + id;
+  if (!run(d, "UPDATE admin_jobs SET status='sending' WHERE id=? AND status='queued'", job)) return;
+  const f = one<Finding>(d, eligible + ' AND f.id=?', id);
+  let ok = true;
+  try {
+    if (f) ok = (await d.telegram.sendMessage(publicText(f))).ok;
+  } catch {
+    ok = false;
+  }
+  run(d, 'UPDATE admin_jobs SET status=?,failed_at=? WHERE id=?', ok ? 'sent' : 'failed', ok ? null : now(d), job);
+}
+interface Job {
+  id: string;
+  subscriber_id: string;
+  contact_hmac: string;
+  contact_ciphertext: Buffer;
+  unsubscribe_ciphertext: Buffer;
+  payload_ciphertext: Buffer;
+  channel: string;
+  kind: string;
+  attempts: number;
+  first_attempt_at: number | null;
+  status: string;
+  created_at: number;
+}
+function reserve(d: D, j: Job, net: string) {
+  const sms = j.channel === 'sms',
+    t = now(d);
+  if (
+    t - j.created_at >= 7 * day ||
+    one(d, 'SELECT 1 FROM code_attempts WHERE contact_hmac=? AND blocked_until>?', j.contact_hmac, t) ||
+    !limit(d, 'network', net, 'send', 20, day, false) ||
+    !limit(d, 'contact', j.contact_hmac, 'send', 3, day, false)
+  ) {
+    run(d, 'DELETE FROM alert_queue WHERE id=?', j.id);
+    return false;
+  }
+  if (!limit(d, 'global', j.channel, 'send', sms ? 50 : 80, day)) {
+    const next = t - (t % day) + day;
+    run(d, 'UPDATE alert_queue SET due_at=? WHERE id=?', next, j.id);
+    notify(d, 'Confirmation limit', j.channel + ' confirmations deferred', 'limit:' + j.channel + next);
+    return false;
+  }
+  limit(d, 'network', net, 'send', 20, day);
+  limit(d, 'contact', j.contact_hmac, 'send', 3, day);
+  return true;
+}
+async function sms(d: D, to: string, body: string) {
+  const tw = d.config.twilio;
+  if (!tw || !d.config.smsEnabled) throw Error('SMS disabled');
+  const res = await fetch('https://api.twilio.com/2010-04-01/Accounts/' + tw.accountSid + '/Messages.json', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+    headers: { Authorization: 'Basic ' + Buffer.from(tw.accountSid + ':' + tw.authToken).toString('base64') },
+    body: new URLSearchParams({ To: to, From: tw.from, Body: body }),
+  });
+  if (!res.ok) throw Error('SMS failed');
+  return ((await res.json()) as { sid: string }).sid;
+}
+export async function sendQueuedEmail(d: D, id: string) {
+  const t = now(d);
+  const j = one<Job>(
+    d,
+    `SELECT q.*,s.contact_ciphertext,s.contact_hmac,s.unsubscribe_ciphertext,s.channel,s.status FROM alert_queue q JOIN subscribers s ON q.subscriber_id=s.id WHERE q.id=? AND q.status='queued' AND q.due_at<=?`,
+    id,
+    t,
+  );
+  if (!j) return;
+  const confirm = j.kind === 'confirmation',
+    sub = j.subscriber_id;
+  if (j.first_attempt_at !== null && t - j.first_attempt_at >= day) {
+    retry(d, 'alert_queue', id);
+    return;
+  }
+  const payload = JSON.parse(open(d, j.payload_ciphertext));
+  const url = site + '/u/' + open(d, j.unsubscribe_ciphertext),
+    to = open(d, j.contact_ciphertext);
+  let text: string,
+    items: Finding[] = [];
+  if (confirm) {
+    if (j.status !== 'pending' || (!j.attempts && !reserve(d, j, payload.net))) return;
+    text =
+      j.channel === 'sms'
+        ? 'Confirmation code: ' + payload.secret
+        : 'Confirm my alerts\n' + site + '/c/' + payload.secret;
+  } else {
+    if (j.status !== 'confirmed') return;
+    items = (payload as string[]).flatMap((key) =>
+      rows<Finding>(
+        d,
+        eligible + ' AND f.id=?' + (j.kind === 'new_subscriber' ? ' AND s.latest_verified_in_stock_at>=?' : ''),
+        key,
+        ...(j.kind === 'new_subscriber' ? [t - 2 * day] : []),
+      ),
+    );
+    if (!items.length) {
+      run(d, 'DELETE FROM alert_queue WHERE id=?', id);
+      return;
+    }
+    if (!cap(d, sub).allowed) {
+      for (const f of items) run(d, 'INSERT OR IGNORE INTO digest_items VALUES (?,?,?)', sub, f.id, t);
+      run(d, "UPDATE alert_queue SET status='held' WHERE id=?", id);
+      return;
+    }
+    text = items
+      .map(
+        (f) =>
+          publicText(f) + '\nReport wrong alert: ' + site + '/f/' + open(d, j.unsubscribe_ciphertext) + '/' + f.id,
+      )
+      .join('\n\n');
+  }
+  text +=
+    '\nUnsubscribe: ' +
+    url +
+    (j.channel === 'sms'
+      ? '\nReply STOP'
+      : '\nReply unsubscribe is unsupported.\n' +
+        d.config.postalAddress +
+        '\nUnofficial fan alert page, not affiliated with Neutonic');
+  run(
+    d,
+    "UPDATE alert_queue SET status='sending',first_attempt_at=coalesce(first_attempt_at,?),attempts=attempts+1 WHERE id=?",
+    t,
+    id,
+  );
+  let provider: string;
+  try {
+    provider =
+      j.channel === 'sms'
+        ? await sms(d, to, text)
+        : await d.email.send({
+            to,
+            text,
+            html: '',
+            subject: confirm ? 'Confirm my alerts' : 'Neutonic Japan stock alert',
+            unsubscribeUrl: url,
+            idempotencyKey: id,
+          });
+  } catch {
+    retry(d, 'alert_queue', id);
+    return;
+  }
+  d.db.transaction(() => {
+    const sent = now(d);
+    if (
+      !run(
+        d,
+        "UPDATE alert_queue SET status='sent',sent_at=?,payload_ciphertext=? WHERE id=?",
+        sent,
+        Buffer.alloc(0),
+        id,
+      )
+    )
+      return;
+    if (confirm) {
+      const code = j.channel === 'sms';
+      run(d, 'DELETE FROM tokens WHERE subscriber_id=?', sub);
+      run(
+        d,
+        'INSERT INTO tokens VALUES (?,?,?,?,?,?,NULL)',
+        hmac(d, code ? j.contact_hmac + ':' + payload.secret : payload.secret),
+        sub,
+        code ? 'sms_code' : 'confirm',
+        t,
+        sent,
+        sent + (code ? 900000 : 2 * day),
+      );
+      run(d, 'UPDATE subscribers SET confirmation_sent_at=?,confirmation_failed_at=NULL WHERE id=?', sent, sub);
+    } else {
+      run(
+        d,
+        'INSERT INTO alert_deliveries VALUES (?,?,?,?,?,?,?)',
+        id,
+        sub,
+        items[0]?.id,
+        sent,
+        j.kind,
+        provider,
+        +items.some((f) => f.decision === 'overridden'),
+      );
+      for (const f of items)
+        run(d, 'UPDATE overrides SET subscribers_reached=subscribers_reached+1 WHERE finding_id=?', f.id);
+      run(
+        d,
+        'UPDATE subscribers SET new_subscriber_alerted_at=coalesce(new_subscriber_alerted_at,?) WHERE id=?',
+        sent,
+        sub,
+      );
+    }
+  })();
+}
