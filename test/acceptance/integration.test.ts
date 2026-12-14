@@ -236,6 +236,7 @@ it('req 15, 10 admin JWT sandbox and override', async () => {
       403,
     );
   await subscribe();
+  run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=?', +d.now());
   const id = await make(broken()).submit(),
     auth = { 'cf-access-jwt-assertion': jwt() };
   const act = (action: string, confirmation = 'OVERRIDE') =>
@@ -420,7 +421,7 @@ it('ignores spoofed forwarding headers from a direct peer', async () => {
   for (let i = 0; i < 6; i++)
     expect((await signup('a@example.test', '192.0.2.' + i)).statusCode).toBe(i === 5 ? 429 : 202);
 });
-it('does not send a queued or initial alert after a newer gone report', async () => {
+it('keeps verified stock eligible after an unverified gone report', async () => {
   const { subscribe, make, flush, job, count, d } = setup();
   await subscribe();
   await make().submit();
@@ -429,7 +430,7 @@ it('does not send a queued or initial alert after a newer gone report', async ()
   await flush();
   await job('new_subscriber_alerts');
   await flush();
-  expect(count('alert_deliveries')).toBe(0);
+  expect(count('alert_deliveries')).toBe(1);
 });
 it('returns 507 when pruning cannot make room and keeps the finding for review', async () => {
   const disk = await import('../../src/core/disk.js');

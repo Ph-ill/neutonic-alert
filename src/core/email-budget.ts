@@ -1,6 +1,10 @@
 import type { CoreDependencies as D } from './contracts.js';
 import { day, now, one, run } from './shared.js';
 
+export function releaseAlertEmail(d: D, id: string) {
+  run(d, 'DELETE FROM email_budget WHERE job_key=?', 'alert_queue:' + id);
+}
+
 export function reserveEmail(d: D, table: 'alert_queue' | 'admin_jobs', id: string) {
   return d.db.transaction(() => {
     const t = now(d), start = t - (t % day), job = table + ':' + id;

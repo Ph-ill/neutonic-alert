@@ -1,3 +1,4 @@
+import { EmailRejected } from './ports.js';
 import type { EmailMessage, EmailPort, HttpClient, Suppression } from './ports.js';
 export class ResendEmail implements EmailPort {
   constructor(
@@ -33,6 +34,8 @@ export class ResendEmail implements EmailPort {
             },
       }),
     });
+    if (response.status >= 400 && response.status < 500)
+      throw new EmailRejected(`Resend send failed (${response.status})`);
     if (!response.ok) throw new Error(`Resend send failed (${response.status})`);
     const body = (await response.json()) as { id?: unknown };
     if (typeof body.id !== 'string') throw new Error('Invalid Resend response');

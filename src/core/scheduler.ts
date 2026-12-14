@@ -1,7 +1,7 @@
 import { reserveEmail } from './email-budget.js';
 import type { CoreDependencies as D, SchedulerJob } from './contracts.js';
 import { day, hmac, hour, notify, now, one, retry, rows, run } from './shared.js';
-import { initialAlerts, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
+import { initialAlerts, recoverAlertQueue, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
 import {
   assess,
   current,
@@ -187,7 +187,7 @@ export async function runJob(d: D, job: SchedulerJob) {
   }
 }
 export function startScheduler(d: D) {
-  run(d, "UPDATE alert_queue SET status='queued' WHERE status='sending'");
+  recoverAlertQueue(d);
   run(d, "UPDATE admin_jobs SET status='queued' WHERE status='sending' AND kind!='telegram'");
   // The request may already have been accepted. Never send that Telegram job again.
   run(d, "UPDATE admin_jobs SET status='sent-unknown',failed_at=? WHERE status='sending' AND kind='telegram'", now(d));
