@@ -66,3 +66,19 @@ it('migrates legacy Yahoo identities and references without losing snapshots or 
   expect(h.d.email.messages[1]!.text).toContain('/shop/drink.html');
   expect(h.count('alert_deliveries')).toBe(1);
 });
+
+it.each([['12缶', 12, '12 cans'], ['6本', 6, '6 bottles'], ['2パック', 2, '2 packs'], ['3個', 3, '3 items'], ['', null, 'Pack size not listed']] as const)(
+  'renders verified quantity %s in email and Telegram', async (evidence, count, expected) => {
+    const h = setup();
+    await h.subscribe();
+    const s = sample();
+    s.page.title = s.page.evidence_title = s.page.title.replace('12缶', evidence);
+    s.page.evidence_pack = evidence;
+    s.page.pack_count = count;
+    s.html = s.html.replaceAll('12缶', evidence);
+    await h.make(s).submit();
+    await h.flush();
+    expect(h.d.email.messages[1]!.text).toContain('\n' + expected + '\n');
+    expect(h.d.telegram.messages).toEqual([expect.stringContaining('\n' + expected)]);
+  },
+);

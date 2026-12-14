@@ -123,7 +123,7 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
     JSON.stringify(v.failedRules),
     decided ? t : null,
     selectorVersion[f.retailer],
-    p ? JSON.stringify({ price: p.displayedPriceJpy, pack: p.packCount, flavors: p.flavors }) : null,
+    p ? JSON.stringify({ price: p.displayedPriceJpy, pack: p.packCount, packUnit: p.packUnit ?? null, flavors: p.flavors }) : null,
     f.id,
   );
   if (ok && f.decision !== 'expired')

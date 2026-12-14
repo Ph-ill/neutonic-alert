@@ -16,14 +16,14 @@ const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN pro
  ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND s.latest_finding_id=f.id)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
 function publicText(f: Finding) {
-  const { price, flavors, pack } = JSON.parse(f.evidence_json);
+  const { price, flavors, pack, packUnit } = JSON.parse(f.evidence_json);
   return [
     f.decision === 'overridden' ? 'Neutonic (manually verified)' : 'Neutonic',
     f.retailer,
     f.canonical_url,
     flavors.join(', ') || 'Flavor not listed',
     price + ' JPY',
-    pack ? pack + ' cans' : 'Pack size not listed',
+    pack && packUnit ? pack + ' ' + ({ 缶: 'cans', 本: 'bottles', 個: 'items', パック: 'packs' }[packUnit as string] ?? packUnit) : 'Pack size not listed',
   ].join('\n');
 }
 function enqueue(d: D, subscriber: string, ids: string[], kind: string) {

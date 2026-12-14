@@ -115,7 +115,10 @@ export function verifyContent(input: SnapshotInput): Verification {
         new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(block)),
       )
     )
-      p.packCount = q.pack_count;
+      {
+        p.packCount = q.pack_count;
+        p.packUnit = norm(q.evidence_pack).match(new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)'))![1];
+      }
     if (own(q.evidence_flavors)) p.flavors = q.flavors.filter((f) => has(q.evidence_flavors, f));
     p.canMl = q.can_ml;
     v.verified = !errors.length;

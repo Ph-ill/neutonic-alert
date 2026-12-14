@@ -169,6 +169,7 @@ export async function adminAction(d: D, actor: AdminIdentity, input: Action) {
             JSON.stringify({
               price: q.price_jpy,
               pack: v.parsed?.packCount ?? null,
+              packUnit: v.parsed?.packUnit ?? null,
               flavors: v.parsed?.flavors ?? [],
             }),
             id,
