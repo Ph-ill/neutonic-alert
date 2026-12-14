@@ -24,7 +24,7 @@ function heading(title: string) {
 }
 const flavours = ['Tropical Ice', 'Strawberry Lemonade', 'Wild Citrus', 'Blue Raspberry', 'Orange Sunrise', 'White Peach'];
 const cans = `<div class="cans" aria-hidden="true">${flavours.map((name, i) =>
-  `<i class="can${i}">${eye}<span>${name.replace(' ', '<br>')}</span></i>`,
+  `<div class="can can${i}">${eye}<span>${name.replace(' ', '<br>')}</span></div>`,
 ).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
   const expressive = style.includes('success') || style.includes('slow');
@@ -154,7 +154,7 @@ export const problem = (code: number) =>
   code === 429
     ? page(
         'Whoa, slow down!',
-        `<strong class="badge">429</strong><span class="tab">Error</span><p>Too many tries.<br>Please wait a bit and try again.</p>${mascot('dizzy')}`,
+        `<strong>429</strong><span class="tab">Error</span><p>Too many tries.<br>Please wait a bit and try again.</p>${mascot('dizzy')}`,
         'error slow',
       )
     : page(

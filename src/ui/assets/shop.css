@@ -356,49 +356,30 @@ section h2 {
   border-bottom: 3px solid;
   border-image: linear-gradient(90deg, #925254, white, #97889b, #fff8dc, #905951) 1;
 }
+.contact-heading span,
+.badge,
+.tab {
+  color: var(--plum);
+  font-weight: 700;
+  text-shadow:
+    0 0.055em #471334,
+    0 0.12em 0.09em #69254155;
+}
 .contact-heading span {
   display: block;
-  font-size: max(14px, 0.4em);
-  font-weight: 700;
-  line-height: 1.3;
-}
-.badge, .cans span {
-  display: inline-block;
-  color: #fff4df;
-  background: #232323;
-  border-radius: 100px;
-  padding: 0.25em 0.7em;
-  font-weight: 700;
-  text-shadow: 0 0.06em 0.04em #30051c;
-  line-height: 1.1;
+  font-size: max(17px, 0.55em);
+  line-height: 1.35;
 }
 .slow strong {
-  font-size: 1.6em;
-  padding: 0.1em 0.85em;
+  font-size: 3.7em;
+  line-height: 1;
   text-shadow:
-    0 0.06em #8c4c29,
-    0 0.12em 0.12em #431e1777;
-}
-.tab, .tab::before {
-  clip-path: polygon(0 0,100% 0,100% 77%,50% 100%,0 77%);
+    0 4px #8c4c29,
+    0 8px 8px #431e1777;
 }
 .tab {
-  position: relative;
-  isolation: isolate;
   display: block;
-  margin: -1px auto 0;
-  width: 6em;
-  padding: 0.1em 0 0.35em;
-  font-size: 0.85em;
-  font-weight: 700;
-  background: #232323;
-}
-.tab::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0 2px 2px;
-  background: var(--cream);
+  margin-top: 0.15em;
 }
 .notice {
   font-size: clamp(18px, 1.75vw, 26px);
@@ -410,94 +391,116 @@ section h2 {
   font-size: clamp(18px, 2.2vw, 30px);
 }
 .cans {
-  width: min(68vw, 112svh, 940px);
+  width: min(68vw, 104svh, 940px);
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   justify-items: center;
   margin: 4px auto 0;
 }
-.cans i,
+.can,
 .mascot {
   display: block;
   background-repeat: no-repeat;
   filter: drop-shadow(0 6px 4px #55241775);
   transform-origin: 50% 92%;
 }
-.cans i {
+.can {
   position: relative;
-  width: 91%;
+  width: 96%;
   aspect-ratio: 250/366;
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding-top: 13%;
+  padding-top: 11%;
 }
 /* Retain just the raised pull tabs from the clay sprite. */
-.cans i::before,
-.cans i::after {
+.can::before,
+.can::after {
   content: '';
   position: absolute;
   z-index: -1;
 }
-.cans i::before {
+.can::before {
   inset: 0;
   background: url(treats.webp) var(--x) 15.9% / 709.6% auto no-repeat;
   clip-path: inset(0 17% 80% round 0 0 50% 50% / 0 0 5% 5%);
 }
-.cans i::after {
-  inset: 15% 9% 5%;
-  border-radius: 20% 20% 23% 23% / 15% 15% 11% 11%;
-  background: url(grain.svg),
-    linear-gradient(90deg, #60232247, transparent 14%, #fff5 30%, transparent 60%, #54172a36 94%, #fff5),
+.can::after {
+  inset: 14% 7% 4%;
+  border-radius: 25% 24% 30% 28% / 19% 20% 14% 15%;
+  background:
+    url(grain.svg),
+    radial-gradient(ellipse at 32% 20%, #fff5, transparent 56%),
     linear-gradient(var(--top) 8%, var(--base) 80%);
-  box-shadow: inset 0 3px 4px #fff9, inset 0 -6px 6px #59262042, 0 3px #968681;
+  box-shadow:
+    inset 0 4px 5px #fff7,
+    inset 5px 0 8px #67242f30,
+    inset -8px -9px 12px #47192940,
+    0 3px color-mix(in srgb, var(--base) 68%, #542332);
   z-index: -2;
 }
 .cans .eye {
   color: var(--iris);
-  width: 58%;
-  margin-bottom: 4%;
+  width: 37%;
+  margin-bottom: 5%;
 }
 .cans span {
-  width: 78%;
-  font-style: normal;
-  font-size: 9.6cqi;
-  line-height: 1;
-  padding: 0.25em 0;
+  /* Fit longer flavours without shrinking the height of the letters. */
+  white-space: nowrap;
+  transform: scaleX(var(--fit, 1));
+  font-size: 22cqi;
+  font-weight: 700;
+  line-height: 0.98;
+  color: white;
+  -webkit-text-stroke: max(1.6px, 0.1em) var(--edge);
+  paint-order: stroke fill;
+  text-shadow:
+    0 0.075em var(--edge),
+    0 0.13em 0.12em var(--edge);
 }
 .can0 {
+  --edge: #354854;
+  --fit: 0.92;
   --x: 3.3%;
   --top: #fff;
   --base: #dedddd;
   --iris: #0fb0c3;
 }
 .can1 {
+  --edge: #79253b;
+  --fit: 0.68;
   --x: 22%;
   --top: #e3c554;
   --base: #d96f83;
   --iris: #db7085;
 }
 .can2 {
+  --edge: #41511c;
   --x: 40.6%;
   --top: #e8d75d;
   --base: #aec377;
   --iris: #b1c777;
 }
 .can3 {
+  --edge: #173d64;
+  --fit: 0.75;
   --x: 59.2%;
   --top: #84bcd4;
   --base: #228bba;
   --iris: #c6365d;
 }
 .can4 {
+  --edge: #783608;
+  --fit: 0.96;
   --x: 77.8%;
   --top: #ecc456;
   --base: #e39526;
   --iris: #e2a004;
 }
 .can5 {
+  --edge: #753824;
   --x: 96.4%;
   --top: #e0d4ce;
   --base: #da9b82;
@@ -633,7 +636,7 @@ dialog input {
     width: 78%;
   }
   .landing h1 {
-    font-size: clamp(24px, min(14vw, 7svh), 74px);
+    font-size: clamp(24px, min(14vw, 6.2svh), 74px);
     line-height: 1.02;
   }
   .landing:is(.error, .sms) h1,
@@ -651,6 +654,7 @@ dialog input {
     gap: 0.37em;
   }
   .landing:not(.sms, .error) form {
+    gap: 0.2em;
     margin-bottom: 3px;
   }
   .landing:is(.sms, .error) form {
@@ -658,7 +662,7 @@ dialog input {
   }
   .landing input:not([type='checkbox']),
   .landing button {
-    padding: 0.46em 0.55em;
+    padding: 0.3em 0.55em;
     width: 100%;
   }
   .landing label:not(.consent) {
@@ -678,12 +682,12 @@ dialog input {
     padding: 5vw 3vw;
   }
   .cans {
-    width: min(58vw, 33svh);
+    width: min(76vw, 37svh);
     grid-template-columns: repeat(3, 1fr);
     margin: auto auto 0;
   }
-  .cans i {
-    width: 84%;
+  .can {
+    aspect-ratio: 250/325;
   }
   .terms .cans,
   .inbox .cans {
@@ -901,28 +905,28 @@ dialog input {
   .success .mascot {
     animation-delay: 0.28s;
   }
-  .cans i,
+  .can,
   .dizzy {
     animation: bob 2s ease-in-out 2;
   }
-  .cans i:nth-child(2) {
+  .can:nth-child(2) {
     animation-delay: 0.1s;
   }
-  .cans i:nth-child(3) {
+  .can:nth-child(3) {
     animation-delay: 0.2s;
   }
-  .cans i:nth-child(4) {
+  .can:nth-child(4) {
     animation-delay: 0.3s;
   }
-  .cans i:nth-child(5) {
+  .can:nth-child(5) {
     animation-delay: 0.4s;
   }
-  .cans i:nth-child(6) {
+  .can:nth-child(6) {
     animation-delay: 0.5s;
   }
   button,
   .button,
-  .cans i,
+  .can,
   h1 b {
     transition: transform 0.2s cubic-bezier(0.3, 1.8, 0.6, 1);
   }
@@ -932,7 +936,7 @@ dialog input {
   :is(button, .button):active {
     transform: translateY(4px) scale(1.08, 0.85);
   }
-  .cans i:hover,
+  .can:hover,
   h1 b:hover {
     transform: translateY(-8%) rotate(7deg) scale(1.12);
   }

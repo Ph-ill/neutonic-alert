@@ -250,6 +250,20 @@ it(
         }
         await go('/');
         await shot('landing');
+        const labels = await page.locator('.can span').evaluateAll((spans) =>
+          spans.map((span) => {
+            const style = getComputedStyle(span);
+            const label = span.getBoundingClientRect();
+            const eye = span.previousElementSibling!.getBoundingClientRect();
+            const can = span.parentElement!.getBoundingClientRect();
+            return {
+              lines: Math.round(label.height / parseFloat(style.lineHeight)),
+              onFace: style.backgroundColor === 'rgba(0, 0, 0, 0)' && label.width <= can.width,
+              dominant: label.width > eye.width && label.top >= eye.bottom,
+            };
+          }),
+        );
+        expect(labels).toEqual(Array(6).fill({ lines: 2, onFace: true, dominant: true }));
         await page.keyboard.press('Tab');
         expect(await page.evaluate(() => document.activeElement?.id)).toBe('contact');
         if (width === 360) {
