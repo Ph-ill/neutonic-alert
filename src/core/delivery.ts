@@ -15,8 +15,8 @@ interface Finding {
 // The current evidence pointer changes on override, verified stock or confirmed absence.
 // A single verified absence pauses automatic evidence but cannot revoke an override.
 const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN products p ON p.key=f.product_key
- JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND s.latest_finding_id=f.id
- AND (f.decision='overridden' OR (f.decision='approved' AND f.verification='verified'
+ JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.latest_finding_id=f.id
+ AND (f.decision='overridden' OR (f.decision='approved' AND s.flagged=0 AND f.verification='verified'
  AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND NOT EXISTS (
  SELECT 1 FROM findings later WHERE later.product_key=f.product_key AND later.rowid>f.rowid
  AND later.verification='verified' AND later.outcome IN ('not_in_stock','delisted'))))`;
@@ -261,12 +261,13 @@ function covered(d: D, sub: string, f: Finding) {
 type FrozenJob = Pick<Job, 'id' | 'subscriber_id' | 'message_ciphertext' | 'first_attempt_at'>;
 function retire(d: D, j: FrozenJob, rejected: boolean) {
   const { id, subscriber_id: sub } = j;
-  releaseAlertEmail(d, id);
   if (rejected) {
     if (!run(d, `UPDATE alert_queue SET status='failed',failed_at=?,last_error_code='rejected',
       message_ciphertext=NULL,first_attempt_at=NULL WHERE id=? AND status IN ('sending','queued')`, now(d), id)) return;
     notify(d, 'Alert rejected', 'Resend rejected alert ' + id, 'rejected:' + id);
   } else if (!run(d, "DELETE FROM alert_queue WHERE id=? AND status IN ('sending','queued')", id)) return;
+  // A concurrent unsubscribe can remove the job after the provider accepted it.
+  releaseAlertEmail(d, id);
 
   if (!one(d, 'SELECT 1 FROM alert_deliveries WHERE id=?', id)) {
     if (!rejected)
@@ -312,8 +313,8 @@ function prepare(d: D, id: string) {
   const payload = confirm ? JSON.parse(open(d, j.payload_ciphertext!)) : null;
   if (confirm) {
     const newDay = j.reserved_at !== null && Math.floor(j.reserved_at / day) !== Math.floor(t / day);
-    const emailReplay = j.channel === 'email' && j.attempts > 0;
-    if (j.subscriber_status !== 'pending' || (!emailReplay && (!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
+    if (j.subscriber_status !== 'pending') return;
+    if (j.channel === 'sms' && (!j.attempts || newDay) && !reserve(d, j, payload.net)) return;
   } else {
     if (j.subscriber_status !== 'confirmed') return;
     const window = cap(d, sub);
@@ -333,7 +334,10 @@ function prepare(d: D, id: string) {
     else run(d, 'DELETE FROM alert_queue WHERE id=?', id);
     return;
   }
-  if (j.channel === 'email' && !reserveEmail(d, 'alert_queue', id)) return;
+  if (j.channel === 'email') {
+    const reserveConfirmation = confirm ? () => reserve(d, j, payload.net) : undefined;
+    if (!reserveEmail(d, 'alert_queue', id, reserveConfirmation)) return;
+  }
 
   let message: Message;
   if (j.message_ciphertext) {
@@ -434,8 +438,13 @@ export async function sendQueuedEmail(d: D, id: string) {
         provider,
         +items.some((f) => f.decision === 'overridden'),
       );
-      if (j.new_subscriber_alerted_at === null && items.some(f => f.decision !== 'overridden'))
+      if (j.new_subscriber_alerted_at === null && items.some(f => f.decision !== 'overridden')) {
+        // Closing the catalog must preserve stock that became eligible while the body was frozen.
+        const sentKeys = new Set(items.map(f => f.product_key));
+        for (const f of catalog(d))
+          if (!sentKeys.has(f.product_key) && !covered(d, sub, f)) offer(d, sub, f.product_key, f.id, false);
         run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', sent, sub);
+      }
       run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='failed' AND last_error_code='rejected'", sub);
       schedulePending(d, sub);
       for (const f of items)

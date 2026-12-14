@@ -5,7 +5,7 @@ export function releaseAlertEmail(d: D, id: string) {
   run(d, 'DELETE FROM email_budget WHERE job_key=?', 'alert_queue:' + id);
 }
 
-export function reserveEmail(d: D, table: 'alert_queue' | 'admin_jobs', id: string) {
+export function reserveEmail(d: D, table: 'alert_queue' | 'admin_jobs', id: string, reserveConfirmation?: () => boolean) {
   return d.db.transaction(() => {
     const t = now(d), start = t - (t % day), job = table + ':' + id;
     if (one(d, 'SELECT 1 FROM email_budget WHERE window_start=? AND job_key=?', start, job)) return true;
@@ -21,6 +21,8 @@ export function reserveEmail(d: D, table: 'alert_queue' | 'admin_jobs', id: stri
       run(d, `UPDATE ${table} SET due_at=?,last_error_code='provider_capacity' WHERE id=?`, start + day, id);
       return false;
     }
+    // Charge confirmation limits only alongside a new provider reservation.
+    if (reserveConfirmation && !reserveConfirmation()) return false;
     run(d, 'INSERT INTO email_budget VALUES (?,?)', start, job);
     run(d, `UPDATE ${table} SET last_error_code=NULL WHERE id=?`, id);
     return true;
