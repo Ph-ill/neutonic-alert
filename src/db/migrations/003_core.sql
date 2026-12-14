@@ -1,3 +1,4 @@
+-- Pre-launch: no earlier database exists, so Yahoo keys, frozen bodies and same-day sends are not backfilled.
 CREATE TABLE suppressed_contacts (contact_hmac TEXT PRIMARY KEY) STRICT;
 CREATE INDEX findings_key ON findings(product_key,captured_at);
 CREATE INDEX findings_run ON findings(run_id);

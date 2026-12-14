@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { setup, sample, yahoo } from './support.js';
 import { acceptReport, botStatus, uploadSnapshot } from '../../src/core/bot.js';
 import { adminAction } from '../../src/core/admin.js';
-import { migrate, openDatabase } from '../../src/db/database.js';
+import { openDatabase } from '../../src/db/database.js';
 import { day, notify, one, run } from '../../src/core/shared.js';
 
 function yahooOffer(store: string, price = 5000, t?: number) {
@@ -49,29 +49,6 @@ it.each(['together', 'successive'])('Yahoo stores sharing an srid retain indepen
   });
   expect((await botStatus(h.d)).known_products.map(p => p.key)).toEqual([yahoo + ':other/drink', yahoo + ':shop/drink']);
 });
-it('migrates legacy Yahoo identities and references without losing snapshots or pending delivery', async () => {
-  const h = setup();
-  await h.subscribe();
-  await h.make(yahooOffer('shop')).submit();
-  h.d.db.transaction(() => {
-    h.d.db.exec('PRAGMA defer_foreign_keys=ON');
-    const old = yahoo + ':drink', current = yahoo + ':shop/drink';
-    run(h.d, 'UPDATE products SET key=?,product_id=? WHERE key=?', old, 'drink', current);
-    for (const table of ['findings', 'snapshots', 'product_state'])
-      run(h.d, `UPDATE ${table} SET product_key=? WHERE product_key=?`, old, current);
-    run(h.d, 'UPDATE known_products SET key=? WHERE key=?', old, current);
-    run(h.d, "UPDATE findings SET page_json=json_set(page_json,'$.product_id','drink')");
-    run(h.d, "DELETE FROM schema_migrations WHERE version='004_yahoo_identity.sql'");
-  })();
-  migrate(h.d.db);
-  expect(h.d.db.pragma('foreign_key_check')).toEqual([]);
-  expect(one(h.d, 'SELECT product_key FROM snapshots')).toEqual({ product_key: yahoo + ':shop/drink' });
-  expect(one(h.d, "SELECT json_extract(page_json,'$.product_id') AS id FROM findings")).toEqual({ id: 'shop/drink' });
-  await h.flush();
-  expect(h.d.email.messages[1]!.text).toContain('/shop/drink.html');
-  expect(h.count('alert_deliveries')).toBe(1);
-});
-
 it.each([['12缶', 12, '12 cans'], ['6本', 6, '6 bottles'], ['2パック', 2, '2 packs'], ['3個', 3, '3 items'], ['', null, 'Pack size not listed']] as const)(
   'renders verified quantity %s in email and Telegram', async (evidence, count, expected) => {
     const h = setup();
@@ -94,18 +71,24 @@ it.each([false, true])('unchanged checks preserve one email and Telegram intent 
   run(h.d, 'UPDATE subscribers SET new_subscriber_alerted_at=?', +h.d.now());
   const intent = await h.make().submit();
   const attempts: { text: string; idempotencyKey: string }[] = [];
-  const send = h.d.email.send.bind(h.d.email);
+  const accepted = new Map<string, string>();
   h.d.email.send = async m => {
-    attempts.push(m);
-    if (failFirst && attempts.length === 1) throw Error('Provider accepted but response lost');
-    return send(m);
+    attempts.push({ text: m.text, idempotencyKey: m.idempotencyKey });
+    const prior = accepted.get(m.idempotencyKey);
+    if (prior) {
+      expect(m.text).toBe(prior);
+      return 'replay-' + m.idempotencyKey;
+    }
+    accepted.set(m.idempotencyKey, m.text);
+    h.d.email.messages.push(m);
+    if (failFirst) throw Error('Accepted, response lost');
+    return 'accepted-' + m.idempotencyKey;
   };
   if (failFirst) {
     h.d.telegram.result = { ok: false, reason: 'delivery_failed', attempts: 4 };
     await h.flush();
     h.d.telegram.result = { ok: true };
-    // Retry a failed Telegram job, as after operator recovery. The adapter's own
-    // four network attempts also use the same frozen public message.
+    // Operator recovery of a definitive rejection. The frozen text is sent again only because the provider rejected it.
     run(h.d, "UPDATE admin_jobs SET status='queued' WHERE kind='telegram'");
   }
   h.advance(60000);
@@ -114,6 +97,7 @@ it.each([false, true])('unchanged checks preserve one email and Telegram intent 
   await h.flush();
   await h.flush();
   expect(h.count('alert_deliveries')).toBe(1);
+  expect(accepted.size).toBe(1);
   expect(h.d.email.messages.slice(1)).toHaveLength(1);
   const text = h.d.email.messages[1]!.text;
   expect(text).toContain('5000 JPY\n12 cans');
