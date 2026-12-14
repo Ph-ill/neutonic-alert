@@ -4,7 +4,7 @@ import { Telegram } from '../../src/adapters/telegram.js';
 import type { HttpClient } from '../../src/adapters/ports.js';
 import type { CoreDependencies } from '../../src/core/contracts.js';
 import { releaseDigests, weeklyCap } from '../../src/core/delivery.js';
-import { day, notify, one, site } from '../../src/core/shared.js';
+import { day, notify, one, run, site } from '../../src/core/shared.js';
 
 function stock<T extends { subject: string }>(messages: T[]) {
   return messages.filter(m => m.subject === 'Neutonic Japan stock alert');
@@ -175,6 +175,26 @@ it('accepts one Telegram message when the response is lost and does not send it 
   const { startScheduler } = await import('../../src/core/scheduler.js');
   await startScheduler(h.d).stop();
   expect(accepted).toHaveLength(1);
+});
+
+it('marks a Telegram row left in sending before any request as sent-unknown', async () => {
+  const h = setup();
+  await h.subscribe();
+  let calls = 0;
+  const http: HttpClient = async () => {
+    calls++;
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  const deps: CoreDependencies = h.d;
+  deps.telegram = new Telegram('123456:' + 'T'.repeat(35), '-100', http, async () => {});
+  await h.make().submit();
+  expect(calls).toBe(0);
+  expect(h.count('admin_jobs', "kind='telegram' AND status='queued'")).toBe(1);
+  run(h.d, "UPDATE admin_jobs SET status='sending' WHERE kind='telegram'");
+  const { startScheduler } = await import('../../src/core/scheduler.js');
+  await startScheduler(h.d).stop();
+  expect(h.count('admin_jobs', "kind='telegram' AND status='sent-unknown'")).toBe(1);
+  expect(calls).toBe(0);
 });
 
 it('merges a later change into a deferred digest as one email and one cap slot', async () => {
