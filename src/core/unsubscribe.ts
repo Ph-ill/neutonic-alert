@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { CoreDependencies as D, RequestContext } from './contracts.js';
-import { equal, fail, hmac, now, one, result, run, site } from './shared.js';
+import { limit, equal, fail, hmac, now, one, result, run, site } from './shared.js';
 export function removeContact(d: D, hash: string, reason: 'leave' | 'bounce' | 'expired') {
   d.db.transaction(() => {
     run(d, 'DELETE FROM signup_requests WHERE contact_hmac=?', hash);
