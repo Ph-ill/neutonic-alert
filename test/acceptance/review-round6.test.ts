@@ -86,7 +86,8 @@ it('releases a rejected Resend reservation and restores catalog items without re
   expect(h.count('email_budget')).toBe(before);
   expect(h.count('alert_deliveries')).toBe(0);
   expect(h.count('subscribers', 'new_subscriber_alerted_at IS NULL')).toBe(1);
-  expect(h.count('pending_products', 'catalog_only=0')).toBe(2);
+  expect(h.count('pending_products', 'catalog_only=0')).toBe(1);
+  expect(h.count('pending_products', 'catalog_only=1')).toBe(1);
   expect(one(h.d, 'SELECT message_ciphertext,first_attempt_at FROM alert_queue WHERE id=?', id))
     .toEqual({ message_ciphertext: null, first_attempt_at: null });
   const next = queued(h);
@@ -97,6 +98,7 @@ it('releases a rejected Resend reservation and restores catalog items without re
   expect(alerts(h)[0]!.text).toContain('/' + latest);
   expect(alerts(h)[0]!.text).toContain('/' + other);
   expect(alerts(h)[0]!.idempotencyKey).toBe(next);
+  expect(h.count('alert_queue', "status='failed'")).toBe(0);
   expect(h.count('alert_deliveries')).toBe(1);
   expect(h.count('subscribers', 'new_subscriber_alerted_at IS NOT NULL')).toBe(1);
 });
@@ -131,16 +133,17 @@ it.each(['queued', 'sending'])('recovers expired %s mail after ambiguous retries
     await startScheduler(h.d).stop();
   } else await sendQueuedEmail(h.d, id);
   expect(calls).toHaveLength(2);
-  expect(h.count('email_budget', "job_key LIKE 'alert_queue:%'")).toBe(before + 1);
+  expect(h.count('email_budget', "job_key LIKE 'alert_queue:%'")).toBe(before);
   expect(h.count('alert_deliveries')).toBe(0);
   expect(one(h.d, 'SELECT finding_id,catalog_only FROM pending_products')).toEqual({ finding_id: finding, catalog_only: 0 });
   expect(h.count('subscribers', 'new_subscriber_alerted_at IS NULL')).toBe(1);
-  expect(queued(h)).not.toBe(id);
+  expect(h.count('alert_queue')).toBe(0);
   h.d.email.send = send;
   h.advance(60000);
+  await h.job('new_subscriber_alerts');
   await h.flush();
-  expect(alerts(h)[0]!.text).toContain('/' + finding);
-  expect(h.count('alert_deliveries')).toBe(1);
+  expect(alerts(h)).toHaveLength(0);
+  expect(h.count('alert_deliveries')).toBe(0);
 });
 
 it('holds an override for a separate delivery after catalog acceptance', async () => {

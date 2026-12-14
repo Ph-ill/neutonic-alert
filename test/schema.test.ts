@@ -10,7 +10,7 @@ describe('req 25 schema', () => {
     const applied = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrate(db);
     expect(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()).toEqual(applied);
-    expect(applied).toHaveLength(3);
+    expect(applied).toHaveLength(4);
     const namesOf = (table: string) => db.prepare('PRAGMA table_info(' + table + ')').all().map(row => (row as { name: string }).name);
     expect(namesOf('alert_queue')).toContain('message_ciphertext');
     expect(namesOf('admin_jobs')).toContain('message_text');

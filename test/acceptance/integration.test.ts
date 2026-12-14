@@ -357,7 +357,9 @@ it('req 30 job retries', async () => {
   expect(count('admin_jobs', "kind='telegram' AND status='failed'")).toBe(1);
   advance(day);
   await flush();
-  expect(count('alert_queue', "status='failed'")).toBe(1);
+  expect(count('alert_queue')).toBe(0);
+  expect(count('expired_alert_products')).toBe(1);
+  expect(count('alert_deliveries')).toBe(0);
 });
 it('req 5 daily JST check', async () => {
   const { app, sign, d, subscribe, job, count } = setup(),

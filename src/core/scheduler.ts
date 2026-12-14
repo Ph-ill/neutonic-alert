@@ -177,7 +177,8 @@ export async function runJob(d: D, job: SchedulerJob) {
       run(d, 'DELETE FROM flags WHERE created_at<=?', t - 365 * day);
       run(d, 'DELETE FROM code_attempts WHERE window_start<=?', t - day);
       run(d, 'DELETE FROM tokens WHERE expires_at<=?', t);
-      run(d, "DELETE FROM alert_queue WHERE status='sent' AND sent_at<=?", t - 7 * day);
+      run(d, `DELETE FROM alert_queue WHERE (status='sent' AND sent_at<=?)
+        OR (status='failed' AND failed_at<=?)`, t - 7 * day, t - 7 * day);
       maintainDisk(d);
       break;
     case 'daily_check':

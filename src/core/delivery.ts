@@ -53,13 +53,29 @@ function coalesceTelegram(d: D, findingId: string, product: string) {
   run(d, 'UPDATE admin_jobs SET payload_json=? WHERE id=?', JSON.stringify({ text: findingId }), keep.id);
   return true;
 }
-// A queue row schedules work. Offers can only change the pending set, even during a send.
+// Leave covered products off the queue until evidence changes or they need cleanup.
+// A newer intent may be an override, which does not update latest_finding_id.
+function hasWork(d: D, sub: string) {
+  return one(d, `SELECT 1 FROM pending_products p JOIN product_state s USING(product_key)
+    LEFT JOIN expired_alert_products e USING(subscriber_id,product_key)
+    LEFT JOIN findings old ON old.id=e.finding_id
+    LEFT JOIN findings latest ON latest.id=s.latest_finding_id
+    JOIN findings intent ON intent.id=p.finding_id
+    JOIN subscribers sub ON sub.id=p.subscriber_id
+    WHERE p.subscriber_id=? AND (e.job_id IS NULL OR intent.rowid>old.rowid OR latest.rowid>old.rowid
+      OR s.suppressed OR s.gone_streak>=2 OR (s.in_stock=0 AND intent.decision!='overridden')
+      OR (p.catalog_only AND (sub.new_subscriber_alerted_at IS NOT NULL OR s.latest_verified_in_stock_at<?)))`,
+    sub, now(d) - 2 * day);
+}
+// An offer during a frozen send must survive rejection without changing that body.
 function schedulePending(d: D, sub: string, kind: 'alert' | 'new_subscriber' = 'alert', delay = 0) {
+  if (!hasWork(d, sub)) return;
   const t = now(d);
   run(d, `INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at)
-    SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM pending_products WHERE subscriber_id=?)
-    ON CONFLICT(subscriber_id) WHERE status IN ('queued','sending') DO NOTHING`,
-    randomUUID(), sub, kind, t, t + delay, sub);
+    VALUES (?,?,?,?,?)
+    ON CONFLICT(subscriber_id) WHERE status IN ('queued','sending')
+    DO UPDATE SET follow_up=1 WHERE message_ciphertext IS NOT NULL AND excluded.kind='alert'`,
+    randomUUID(), sub, kind, t, t + delay);
 }
 function offer(d: D, sub: string, product: string, id: string, catalogOnly: boolean) {
   // Catalog refreshes must never impose the 48-hour cutoff on an actual change.
@@ -89,13 +105,20 @@ function catalog(d: D) {
   );
 }
 export function initialAlerts(d: D) {
+  // An unchanged verification can supersede an expired key without triggering queueAlerts.
+  for (const s of rows<{ id: string }>(d, `SELECT id FROM subscribers WHERE status='confirmed'
+    AND EXISTS (SELECT 1 FROM expired_alert_products e WHERE e.subscriber_id=subscribers.id)
+    AND NOT EXISTS (SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id
+      AND (q.status IN ('queued','sending') OR q.last_error_code='rejected'))`))
+    schedulePending(d, s.id);
   const items = catalog(d);
   if (!items.length) return;
   for (const s of rows<{ id: string }>(
     d,
     `SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id
-       AND q.status IN ('queued','sending') AND q.message_ciphertext IS NOT NULL)`,
+       AND ((q.status IN ('queued','sending') AND q.message_ciphertext IS NOT NULL)
+         OR (q.status='failed' AND q.last_error_code='rejected')))`,
   )) {
     for (const f of items) offer(d, s.id, f.product_key, f.id, true);
     schedulePending(d, s.id, 'new_subscriber');
@@ -128,7 +151,7 @@ export async function sendQueuedTelegram(d: D, job: string) {
   const text = saved ?? (f ? publicText(f) : null);
   if (text && !saved) run(d, 'UPDATE admin_jobs SET message_text=? WHERE id=?', text, job);
   if (!text) {
-    run(d, "UPDATE admin_jobs SET status='sent',failed_at=NULL WHERE id=?", job);
+    run(d, "UPDATE admin_jobs SET status='failed',failed_at=? WHERE id=?", now(d), job);
     return;
   }
   let result: TelegramResult;
@@ -203,7 +226,7 @@ async function sms(d: D, to: string, body: string) {
 }
 interface Message {
   text: string;
-  items: Pick<Finding, 'id' | 'product_key' | 'decision'>[];
+  items: (Pick<Finding, 'id' | 'product_key' | 'decision'> & { catalog_only: number })[];
 }
 function composeProducts(d: D, j: Job) {
   const sub = j.subscriber_id;
@@ -215,34 +238,52 @@ function composeProducts(d: D, j: Job) {
       fresh.add(f.id);
     }
   }
-  const items: Finding[] = [];
-  for (const p of rows<{ product_key: string; finding_id: string; catalog_only: number; undeliverable: number }>(
-    d, `SELECT p.*, (s.in_stock=0 OR s.suppressed OR s.flagged OR s.stale OR s.gone_streak>=2) AS undeliverable
+  type Item = Finding & { catalog_only: number };
+  const items: Item[] = [], overrides: Item[] = [];
+  for (const p of rows<{ product_key: string; finding_id: string; catalog_only: number; terminal: number }>(
+    d, `SELECT p.*, (s.in_stock=0 OR s.suppressed OR s.gone_streak>=2) AS terminal
         FROM pending_products p JOIN product_state s USING(product_key)
         WHERE subscriber_id=? ORDER BY product_key`, sub,
   )) {
     const f = evidence(d, p.finding_id);
-    if (f?.decision === 'overridden' && j.new_subscriber_alerted_at === null) continue;
-    if (f && (!p.catalog_only || fresh.has(f.id))) items.push(f);
-    else if (p.undeliverable)
+    // An override can be the first evidence of stock. Temporary gaps retain the intent.
+    if ((!f && p.terminal) || (f && p.catalog_only && !fresh.has(f.id))) {
       run(d, 'DELETE FROM pending_products WHERE subscriber_id=? AND product_key=?', sub, p.product_key);
+      continue;
+    }
+    if (!f || covered(d, sub, f)) continue;
+    const target = j.new_subscriber_alerted_at === null && f.decision === 'overridden' ? overrides : items;
+    target.push({ ...f, catalog_only: p.catalog_only });
   }
-  return items;
+  return items.length ? items : overrides;
+}
+function covered(d: D, sub: string, f: Finding) {
+  return one(d, `SELECT 1 FROM expired_alert_products e JOIN findings old ON old.id=e.finding_id
+    JOIN findings current ON current.id=? WHERE e.subscriber_id=? AND e.product_key=?
+    AND old.rowid>=current.rowid`, f.id, sub, f.product_key);
 }
 // Only retire a frozen send after rejection or expiry of the provider's replay window.
 type FrozenJob = Pick<Job, 'id' | 'subscriber_id' | 'message_ciphertext' | 'first_attempt_at'>;
 function retire(d: D, j: FrozenJob, rejected: boolean) {
   const { id, subscriber_id: sub } = j;
-  if (rejected) releaseAlertEmail(d, id);
-  if (!run(d, `UPDATE alert_queue SET status='failed',failed_at=?,last_error_code='delivery_failed',
-    message_ciphertext=NULL,first_attempt_at=NULL WHERE id=? AND status IN ('sending','queued')`, now(d), id)) return;
+  releaseAlertEmail(d, id);
+  if (rejected) {
+    if (!run(d, `UPDATE alert_queue SET status='failed',failed_at=?,last_error_code='rejected',
+      message_ciphertext=NULL,first_attempt_at=NULL WHERE id=? AND status IN ('sending','queued')`, now(d), id)) return;
+    notify(d, 'Alert rejected', 'Resend rejected alert ' + id, 'rejected:' + id);
+  } else if (!run(d, "DELETE FROM alert_queue WHERE id=? AND status IN ('sending','queued')", id)) return;
+
   if (!one(d, 'SELECT 1 FROM alert_deliveries WHERE id=?', id)) {
     // Older builds marked the first catalog sent at freeze time.
     run(d, `UPDATE subscribers SET new_subscriber_alerted_at=NULL WHERE id=? AND new_subscriber_alerted_at=?
       AND NOT EXISTS (SELECT 1 FROM alert_deliveries WHERE subscriber_id=?)`, sub, j.first_attempt_at, sub);
     const message: Message = JSON.parse(open(d, j.message_ciphertext!));
-    for (const f of message.items) offer(d, sub, f.product_key, f.id, false);
+    for (const f of message.items) {
+      offer(d, sub, f.product_key, f.id, !!f.catalog_only);
+      if (!rejected) run(d, 'INSERT INTO expired_alert_products VALUES (?,?,?,?)', sub, f.product_key, id, f.id);
+    }
   }
+  if (rejected && !one(d, 'SELECT 1 FROM alert_queue WHERE id=? AND follow_up=1', id)) return;
   schedulePending(d, sub, 'alert', 60000);
 }
 export function recoverAlertQueue(d: D) {
@@ -287,7 +328,7 @@ function prepare(d: D, id: string) {
   const to = open(d, j.contact_ciphertext);
   const items = confirm || j.message_ciphertext ? [] : composeProducts(d, j);
   if (!confirm && !j.message_ciphertext && !items.length) {
-    if (one(d, 'SELECT 1 FROM pending_products WHERE subscriber_id=?', sub))
+    if (hasWork(d, sub))
       run(d, 'UPDATE alert_queue SET due_at=? WHERE id=?', t + 60000, id);
     else run(d, 'DELETE FROM alert_queue WHERE id=?', id);
     return;
@@ -305,7 +346,11 @@ function prepare(d: D, id: string) {
       ? '\nReply STOP'
       : '\nReply unsubscribe is unsupported.\n' + d.config.postalAddress +
         '\nUnofficial fan alert page, not affiliated with Neutonic');
-    message = { text, items: items.map(({ id, product_key, decision }) => ({ id, product_key, decision })) };
+    message = {
+      text,
+      items: items.map(({ id, product_key, decision, catalog_only }) => ({ id, product_key, decision, catalog_only })),
+    };
+    if (j.kind === 'new_subscriber' && items.some(f => f.decision === 'overridden')) j.kind = 'alert';
     if (j.kind === 'alert' && message.items.length > 1) j.kind = 'digest';
     j.message_ciphertext = seal(d, JSON.stringify(message));
     run(d, 'UPDATE alert_queue SET kind=?,message_ciphertext=? WHERE id=?', j.kind, j.message_ciphertext, id);
@@ -350,6 +395,7 @@ export async function sendQueuedEmail(d: D, id: string) {
     return;
   }
   const record = d.db.transaction(() => {
+    if (!one(d, 'SELECT 1 FROM subscribers WHERE id=?', sub)) return;
     const sent = now(d);
     if (
       !run(
@@ -388,13 +434,14 @@ export async function sendQueuedEmail(d: D, id: string) {
       );
       if (j.new_subscriber_alerted_at === null)
         run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', sent, sub);
+      run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='failed' AND last_error_code='rejected'", sub);
       schedulePending(d, sub);
       for (const f of items)
         run(d, 'UPDATE overrides SET subscribers_reached=subscribers_reached+1 WHERE finding_id=?', f.id);
     }
   });
   try {
-    record();
+    record.immediate();
   } catch (error) {
     run(d, "UPDATE alert_queue SET status='queued' WHERE id=? AND status='sending'", id);
     throw error;

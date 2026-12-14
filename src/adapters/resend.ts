@@ -34,7 +34,7 @@ export class ResendEmail implements EmailPort {
             },
       }),
     });
-    if (response.status >= 400 && response.status < 500)
+    if ([400, 401, 403, 422].includes(response.status))
       throw new EmailRejected(`Resend send failed (${response.status})`);
     if (!response.ok) throw new Error(`Resend send failed (${response.status})`);
     const body = (await response.json()) as { id?: unknown };
