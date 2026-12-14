@@ -78,7 +78,7 @@ function layout(d: D, r: Retailer, verified: boolean) {
   )
     notify(d, 'Layout change?', r);
 }
-export function assess(d: D, f: Finding, html: string): Verification {
+export function assess(_d: D, f: Finding, html: string): Verification {
   const page: ReportPage = JSON.parse(f.page_json);
   const v = verifyContent({ html, page, retailer: f.retailer });
   if (f.canonical_url !== page.final_url && f.outcome === 'delisted') {
