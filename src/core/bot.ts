@@ -109,7 +109,7 @@ function validate(report: BotReport, t: number) {
         fail(400);
       const id = identity(r, q.requested_url),
         key = productKey(r, q.product_id);
-      if (!id || q.product_id !== (r === 'shopping.yahoo.co.jp' ? id.split('/')[1] : id) || seen.has(key))
+      if (!id || q.product_id !== id || seen.has(key))
         fail(400);
       seen.add(key);
     }

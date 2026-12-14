@@ -118,7 +118,7 @@ export async function adminAction(d: D, actor: AdminIdentity, input: Action) {
       const r = key.split(':')[0] as Retailer;
       const path = Object.hasOwn(hosts, r) && identity(r, url);
       if (!path) fail(400);
-      const code = r === 'shopping.yahoo.co.jp' ? path.split('/')[1]! : path;
+      const code = path;
       if (key !== productKey(r, code)) fail(400);
       addProduct(d, r, code, url, actor.subject);
     } else if (key && ['clear_stale', 'clear_suppression', 'suppress'].includes(action)) {

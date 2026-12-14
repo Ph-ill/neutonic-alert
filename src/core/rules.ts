@@ -59,7 +59,7 @@ export function verifyContent(input: SnapshotInput): Verification {
   });
   const id = identity(r, q.final_url);
   if (!id || identity(r, q.requested_url) !== id) return bad('redirect');
-  const expected = r === 'shopping.yahoo.co.jp' ? id.split('/')[1] : id;
+  const expected = id;
   if (expected !== q.product_id) return bad('product id');
   if (
     !html.trimStart().startsWith(`<!-- neutonic-capture final_url=${q.final_url} captured_at=${q.captured_at} -->`)

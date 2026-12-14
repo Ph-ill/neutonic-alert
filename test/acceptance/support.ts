@@ -24,7 +24,7 @@ export const amazon = 'amazon.co.jp',
   rakuten = 'rakuten.co.jp',
   yahoo = 'shopping.yahoo.co.jp',
   start = Date.parse('2026-12-14T00:00:00Z');
-const ids = { [amazon]: 'B0GC7DPQYF', [rakuten]: 'shop/Drink', [yahoo]: 'drink' };
+const ids = { [amazon]: 'B0GC7DPQYF', [rakuten]: 'shop/Drink', [yahoo]: 'shop/drink' };
 const urls = {
   [amazon]: 'https://www.amazon.co.jp/dp/' + ids[amazon],
   [rakuten]: 'https://item.rakuten.co.jp/shop/Drink/',
