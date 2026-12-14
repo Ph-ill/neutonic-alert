@@ -49,22 +49,27 @@ function expiry(d: D, t: number) {
     t,
     t,
   );
-  run(
-    d,
-    'UPDATE retailer_state SET layout_hold=0,unverified_streak=0,selector_version=? WHERE selector_version IS NOT ?',
-    selectorVersion,
-    selectorVersion,
-  );
-  for (const f of rows<Finding>(
-    d,
-    lookup + " WHERE f.decision='expired' AND f.outcome='in_stock' AND f.selector_version IS NOT ?",
-    selectorVersion,
-  )) {
-    run(d, 'UPDATE findings SET held=0,rechecked_at=?,selector_version=? WHERE id=?', t, selectorVersion, f.id);
-    const html = snapshot(d, f.id);
-    if (!html || !current(d, f)) continue;
-    const v = assess(d, f, html);
-    if (v.verified) finish(d, f, v);
+  for (const [retailer, version] of Object.entries(selectorVersion)) {
+    run(
+      d,
+      'UPDATE retailer_state SET layout_hold=0,unverified_streak=0,selector_version=? WHERE retailer=? AND selector_version IS NOT ?',
+      version,
+      retailer,
+      version,
+    );
+    for (const f of rows<Finding>(
+      d,
+      lookup +
+        " WHERE f.decision='expired' AND f.outcome='in_stock' AND p.retailer=? AND f.selector_version IS NOT ?",
+      retailer,
+      version,
+    )) {
+      run(d, 'UPDATE findings SET held=0,rechecked_at=?,selector_version=? WHERE id=?', t, version, f.id);
+      const html = snapshot(d, f.id);
+      if (!html || !current(d, f)) continue;
+      const v = assess(d, f, html);
+      if (v.verified) finish(d, f, v);
+    }
   }
 }
 function stale(d: D, t: number) {

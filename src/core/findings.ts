@@ -1,9 +1,15 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { CoreDependencies as D, ProductState, ReportPage, Retailer, Verification } from './contracts.js';
 import { day, now, notify, one, run } from './shared.js';
 import { verifyContent } from './rules.js';
 import { decideProduct, queueAlerts } from './decisions.js';
-export const selectorVersion = '1';
+// Bump only the affected retailer in a selector fix.
+export const selectorVersion: Record<Retailer, string> = {
+  'amazon.co.jp': '1',
+  'rakuten.co.jp': '1',
+  'shopping.yahoo.co.jp': '1',
+};
 export interface Finding {
   id: string;
   run_id: string;
@@ -93,8 +99,15 @@ export function assess(_d: D, f: Finding, html: string): Verification {
   return v;
 }
 export function snapshot(d: D, id: string) {
-  const file = one<{ path: string }>(d, 'SELECT path FROM snapshots WHERE finding_id=? AND pruned_at IS NULL', id);
-  return file ? readFileSync(file.path, 'utf8') : null;
+  const file = one<{ path: string; sha256: string }>(
+    d,
+    'SELECT path,sha256 FROM snapshots WHERE finding_id=? AND pruned_at IS NULL',
+    id,
+  );
+  if (!file) return null;
+  const bytes = readFileSync(file.path);
+  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) return null;
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 export function finish(d: D, f: Finding, v: Verification, exempt = false) {
   if (!current(d, f)) return;
@@ -109,7 +122,7 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
     decided ? 'approved' : 'undecided',
     JSON.stringify(v.failedRules),
     decided ? t : null,
-    selectorVersion,
+    selectorVersion[f.retailer],
     p ? JSON.stringify({ price: p.displayedPriceJpy, pack: p.packCount, flavors: p.flavors }) : null,
     f.id,
   );

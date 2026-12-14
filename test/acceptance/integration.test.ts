@@ -431,3 +431,42 @@ it('does not send a queued or initial alert after a newer gone report', async ()
   await flush();
   expect(count('alert_deliveries')).toBe(0);
 });
+it('returns 507 when pruning cannot make room and keeps the finding for review', async () => {
+  const disk = await import('../../src/core/disk.js');
+  const { make, d, count } = setup(),
+    x = make();
+  await acceptReport(d, x.report);
+  vi.spyOn(disk, 'maintainDisk').mockReturnValueOnce(false);
+  await expect(x.upload()).rejects.toMatchObject({ statusCode: 507 });
+  expect(count('findings', "verification='unverified' AND decision='undecided'")).toBe(1);
+  expect(count('snapshots')).toBe(0);
+});
+it('rechecks the latest expired snapshot once after its retailer selector revision changes', async () => {
+  const { make, d, count, job, subscribe, flush } = setup();
+  await subscribe();
+  const rules = await import('../../src/core/rules.js');
+  vi.spyOn(rules, 'verifyContent').mockReturnValueOnce({
+    verified: false,
+    outcome: 'error',
+    parsed: null,
+    failedRules: ['old selector'],
+  });
+  await make().submit();
+  run(d, "UPDATE findings SET decision='expired',held=1,selector_version='previous'");
+  await job('expiry');
+  await job('expiry');
+  await flush();
+  expect(count('findings', "held=0 AND decision='approved'")).toBe(1);
+  expect(count('alert_deliveries')).toBe(1);
+});
+it('recovers queued work on scheduler restart without repeating the daily digest', async () => {
+  const { startScheduler } = await import('../../src/core/scheduler.js');
+  const { d, signup, advance, count } = setup();
+  await signup();
+  await startScheduler(d).stop();
+  expect(count('tokens')).toBe(1);
+  advance(60000);
+  await startScheduler(d).stop();
+  expect(count('admin_jobs', "kind='Daily review'")).toBe(1);
+  expect(count('alert_queue', "kind='confirmation' AND status='sent'")).toBe(1);
+});

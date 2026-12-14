@@ -180,7 +180,12 @@ export async function acceptReport(d: D, report: BotReport) {
     for (const entry of retailers) {
       const { retailer: r, search_status: status } = entry;
       run(d, 'INSERT INTO retailer_runs VALUES (?,?,?,?)', id, r, status, JSON.stringify(entry.search_results));
-      run(d, 'INSERT OR IGNORE INTO retailer_state(retailer,selector_version) VALUES (?,?)', r, selectorVersion);
+      run(
+        d,
+        'INSERT OR IGNORE INTO retailer_state(retailer,selector_version) VALUES (?,?)',
+        r,
+        selectorVersion[r],
+      );
       run(
         d,
         'UPDATE retailer_state SET blocked_search_streak=CASE WHEN ? THEN blocked_search_streak+1 ELSE 0 END WHERE retailer=?',
