@@ -1,0 +1,23 @@
+services:
+  neutonic-site:
+    image: ${NEUTONIC_IMAGE:?Set NEUTONIC_IMAGE to a published sha tag or digest}
+    restart: unless-stopped
+    mem_limit: 256m
+    env_file: .env
+    expose:
+      - "80"
+    volumes:
+      - neutonic-data:/data
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  neutonic-data:
