@@ -13,6 +13,6 @@ export async function confirmCode(_deps: CoreDependencies, _contact: string, _co
   throw new Error("TODO core");
 }
 
-export function issueToken(_bytes: number): { plaintext: string; hmac: string; ciphertext: Buffer } {
+export function issueToken(_deps: CoreDependencies, _bytes: number): { plaintext: string; hmac: string; ciphertext: Buffer } {
   throw new Error("TODO core");
 }

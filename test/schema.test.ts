@@ -8,9 +8,9 @@ const subscriber = () => db.prepare(`INSERT INTO subscribers (id,channel,contact
 describe('req 25 schema', () => {
   it('migrates every implied storage domain once, transactionally and idempotently', () => {
     migrate(db);
-    expect(db.prepare('SELECT * FROM schema_migrations').all()).toHaveLength(1);
+    expect(db.prepare('SELECT * FROM schema_migrations').all()).toHaveLength(2);
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => (row as { name: string }).name);
-    expect(names).toEqual(expect.arrayContaining(['subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','digest_items','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
+    expect(names).toEqual(expect.arrayContaining(['signup_requests','subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','digest_items','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
   });
   it('stores contact and unsubscribe ciphertext as blobs; HMAC lookups unique; no plaintext contact column', () => {
     subscriber(); expect(() => subscriber()).toThrow();
@@ -37,6 +37,12 @@ describe('req 25 schema', () => {
     subscriber(); db.prepare('INSERT INTO code_attempts VALUES (?,0,5,86400000)').run('a'.repeat(64));
     db.prepare('DELETE FROM subscribers').run(); expect(db.prepare('SELECT * FROM code_attempts').all()).toHaveLength(1);
     expect(() => db.prepare('UPDATE code_attempts SET wrong_attempts=6').run()).toThrow();
+  });
+  it('req 4 queues encrypted signup work before subscriber lookup', () => {
+    db.prepare('INSERT INTO signup_requests (id,contact_hmac,payload_ciphertext,created_at,due_at) VALUES (?,?,?,?,?)').run('request', 'a'.repeat(64), Buffer.from('encrypted'), 0, 0);
+    expect(db.prepare('SELECT * FROM subscribers').all()).toHaveLength(0);
+    expect(db.prepare('SELECT status FROM signup_requests').get()).toEqual({ status: 'queued' });
+    expect(() => db.prepare("UPDATE signup_requests SET payload_ciphertext='plaintext'").run()).toThrow();
   });
   it('req 27 persists nonce replay detection with expiry', () => {
     db.prepare("INSERT INTO bot_nonces VALUES ('nonce',300000)").run();
