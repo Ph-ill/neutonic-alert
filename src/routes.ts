@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { CoreDependencies as D, ActionResult } from './core/contracts.js';
@@ -13,7 +13,7 @@ import {
   flagFinding,
   flagPage,
 } from './core/admin.js';
-import { acceptReport, authenticateBot, botStatus, bounded, maxSnapshot, uploadSnapshot } from './core/bot.js';
+import { acceptReport, authenticateBot, botStatus, bounded, maxSnapshot, storeSnapshot } from './core/bot.js';
 import { fail, limit } from './core/shared.js';
 const header = (r: FastifyRequest, k: string) => String(r.headers[k] ?? '');
 const fields = (obj: unknown) => (obj ?? {}) as Record<string, string>;
@@ -100,6 +100,7 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
       return botStatus(d);
     });
     bot.post('/api/bot/report', async (r) => {
+      if (!r.body) fail(400);
       const raw = await bounded(r.body as Readable, 65536, 400);
       await auth(r, raw);
       let report;
@@ -113,16 +114,37 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
     bot.post('/api/bot/snapshot', async (r, res) => {
       const length = Number(r.headers['content-length']);
       if (length > maxSnapshot) fail(413);
+      if (!r.body) fail(400);
       const raw = await bounded(r.body as Readable, maxSnapshot);
       await auth(r, raw);
-      const upload = await uploadSnapshot(d, {
-        stream: Readable.from([raw]),
-        contentLength: length,
-        contentType: header(r, 'content-type'),
-        runId: str(fields(r.query).run_id),
-        key: str(fields(r.query).key),
-      });
+      const upload = storeSnapshot(
+        d,
+        {
+          contentLength: length,
+          contentType: header(r, 'content-type'),
+          runId: str(fields(r.query).run_id),
+          key: str(fields(r.query).key),
+        },
+        raw,
+      );
       return res.code(upload.statusCode).send(upload);
     });
   });
 }
+export const coreRoutes = [
+  ['POST', '/api/signup'],
+  ['GET', '/c/:token'],
+  ['POST', '/c/:token'],
+  ['POST', '/api/confirm-code'],
+  ['GET', '/u/:token'],
+  ['POST', '/u/:token'],
+  ['GET', '/f/:token/:findingId'],
+  ['POST', '/f/:token/:findingId'],
+  ['POST', '/sms/webhook'],
+  ['GET', '/api/bot/status'],
+  ['POST', '/api/bot/report'],
+  ['POST', '/api/bot/snapshot'],
+  ['GET', '/admin'],
+  ['GET', '/admin/snapshots/:findingId'],
+  ['POST', '/admin/actions'],
+] as const;

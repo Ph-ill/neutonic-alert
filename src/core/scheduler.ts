@@ -189,7 +189,13 @@ export function startScheduler(d: D) {
     const t = now(d);
     if (
       active.has(job) ||
-      one(d, 'SELECT 1 FROM scheduler_state WHERE job=? AND last_completed_at>=?', job, t - (t % period))
+      one(
+        d,
+        'SELECT 1 FROM scheduler_state WHERE job=? AND (last_completed_at>=? OR lease_until>?)',
+        job,
+        t - (t % period),
+        t,
+      )
     )
       return;
     const work = fn()
@@ -197,7 +203,23 @@ export function startScheduler(d: D) {
         run(d, 'INSERT OR REPLACE INTO scheduler_state(job,last_completed_at) VALUES (?,?)', job, t);
       })
       .catch(() => {
-        notify(d, 'Scheduler failed', job, 'scheduler:' + job + Math.floor(t / day));
+        const previous = one<{ state_json: string; last_started_at: number }>(
+          d,
+          'SELECT * FROM scheduler_state WHERE job=?',
+          job,
+        );
+        const attempts = previous ? (JSON.parse(previous.state_json).attempts ?? 0) : 0;
+        const since = attempts ? previous!.last_started_at : t;
+        const delay = ([1, 5, 30][attempts] ?? 60) * 60000;
+        run(
+          d,
+          'INSERT OR REPLACE INTO scheduler_state(job,last_started_at,lease_until,state_json) VALUES (?,?,?,?)',
+          job,
+          since,
+          t + delay,
+          JSON.stringify({ attempts: attempts + 1 }),
+        );
+        if (t - since >= day) notify(d, 'Scheduler failed', job, 'scheduler:' + job + Math.floor(t / day));
       })
       .finally(() => {
         active.delete(job);
@@ -224,7 +246,10 @@ export function startScheduler(d: D) {
           : hour;
       schedule(job, period, () => runJob(d, job));
     }
-    schedule('email', 10000, () => emailQueue(d));
+    schedule('email', 10000, async () => {
+      await active.get('suppression_sync');
+      await emailQueue(d);
+    });
     schedule('telegram', 10000, () => telegramQueue(d));
   }
   tick();

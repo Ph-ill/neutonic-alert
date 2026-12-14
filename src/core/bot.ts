@@ -51,6 +51,7 @@ function validate(report: BotReport, t: number) {
   const seen = new Set<string>();
   if (
     !report ||
+    typeof report.run_id !== 'string' ||
     !/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(report.run_id) ||
     !recent(report.checked_at, t) ||
     !Array.isArray(report.retailers) ||
@@ -62,6 +63,7 @@ function validate(report: BotReport, t: number) {
     if (!entry) fail(400);
     const { retailer: r, pages, search_results, search_status } = entry;
     if (
+      typeof r !== 'string' ||
       !Object.hasOwn(hosts, r) ||
       seen.has(r) ||
       !Array.isArray(pages) ||
@@ -97,7 +99,10 @@ function validate(report: BotReport, t: number) {
         !Array.isArray(q.flavors) ||
         !q.flavors.every((x) => typeof x === 'string') ||
         ![q.can_ml, q.price_jpy, q.pack_count].every((x) => x === null || (Number.isSafeInteger(x) && x > 0)) ||
-        !(q.snapshot_sha256 === null || /^[a-f0-9]{64}$/.test(q.snapshot_sha256)) ||
+        !(
+          q.snapshot_sha256 === null ||
+          (typeof q.snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/.test(q.snapshot_sha256))
+        ) ||
         !recent(q.captured_at, Date.parse(report.checked_at)) ||
         !allowed(r, q.final_url)
       )
@@ -164,11 +169,12 @@ export async function acceptReport(d: D, report: BotReport) {
   const t = now(d),
     body = JSON.stringify(report);
   if (!body || Buffer.byteLength(body) > 65536) fail(400);
+  if (typeof report?.run_id === 'string' && one(d, 'SELECT 1 FROM runs WHERE id=?', report.run_id)) fail(409);
   validate(report, t);
   const { run_id: id, retailers } = report,
     checked = Date.parse(report.checked_at);
   d.db.transaction(() => {
-    if (one(d, 'SELECT 1 FROM runs WHERE checked_at>? OR id=?', checked, id)) fail(409);
+    if (one(d, 'SELECT 1 FROM runs WHERE checked_at>?', checked)) fail(409);
     run(d, 'INSERT INTO runs(id,checked_at,received_at) VALUES (?,?,?)', id, checked, t);
     run(d, 'INSERT INTO reports(run_id,body_json,body_sha256) VALUES (?,?,?)', id, body, sha(body));
     for (const entry of retailers) {
@@ -216,7 +222,7 @@ export async function acceptReport(d: D, report: BotReport) {
 export async function bounded(stream: SnapshotUpload['stream'], size: number, status = 413) {
   const chunks: Buffer[] = [];
   for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
-    const b = Buffer.from(chunk);
+    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size -= b.length;
     if (size < 0) fail(status);
     chunks.push(b);
@@ -226,8 +232,15 @@ export async function bounded(stream: SnapshotUpload['stream'], size: number, st
 export const maxSnapshot = 2097152;
 export async function uploadSnapshot(d: D, u: SnapshotUpload): Promise<{ statusCode: 200 | 201; sha256: string }> {
   if ((u.contentLength ?? 0) > maxSnapshot) fail(413);
-  const bytes = await bounded(u.stream, maxSnapshot),
-    sha256 = sha(bytes);
+  return storeSnapshot(d, u, await bounded(u.stream, maxSnapshot));
+}
+export function storeSnapshot(
+  d: D,
+  u: Omit<SnapshotUpload, 'stream'>,
+  bytes: Buffer,
+): { statusCode: 200 | 201; sha256: string } {
+  if (bytes.length > maxSnapshot) fail(413);
+  const sha256 = sha(bytes);
   const f = one<Finding>(d, lookup + ' WHERE f.run_id=? AND f.product_key=?', u.runId, u.key);
   if (!f) fail(404);
   const existing = one<{ sha256: string }>(d, 'SELECT sha256 FROM snapshots WHERE finding_id=?', f.id);
@@ -258,9 +271,20 @@ export async function uploadSnapshot(d: D, u: SnapshotUpload): Promise<{ statusC
     reject('encoding', 400);
   if (sha256 !== f.expected_sha256) reject('hash', 400);
   if (!maintainDisk(d, bytes.length)) reject('disk', 507);
-  const path = join(d.config.snapshotDirectory, u.runId, encodeURIComponent(u.key) + '.html');
+  const filename = encodeURIComponent(u.key);
+  const path = join(
+    d.config.snapshotDirectory,
+    u.runId,
+    (filename.length > 240 ? sha(u.key) : filename) + '.html',
+  );
   mkdirSync(join(d.config.snapshotDirectory, u.runId), { recursive: true, mode: 0o700 });
-  writeFileSync(path, bytes, { mode: 0o600 });
+  try {
+    writeFileSync(path, bytes, { mode: 0o600 });
+  } catch (e) {
+    rmSync(path, { force: true });
+    if ((e as NodeJS.ErrnoException).code === 'ENOSPC') reject('disk', 507);
+    throw e;
+  }
   try {
     d.db.transaction(() => {
       run(
@@ -274,7 +298,7 @@ export async function uploadSnapshot(d: D, u: SnapshotUpload): Promise<{ statusC
         bytes.length,
         f.captured_at,
         now(d),
-        JSON.parse(f.page_json).final_url,
+        html.match(/^\s*<!-- neutonic-capture final_url=(\S+) captured_at=/)?.[1] ?? '',
       );
       finish(d, f, assess(d, f, html));
     })();
