@@ -63,8 +63,8 @@ export function review(d: D) {
   return {
     findings: rows(
       d,
-      `SELECT f.id, f.product_key,f.failed_rules_json,s.stale,s.flagged,s.suppressed FROM findings f JOIN product_state s USING(product_key)
- WHERE f.decision='undecided' AND f.verification='unverified' OR (s.flagged OR s.stale OR s.suppressed) AND s.latest_finding_id=f.id OR f.outcome='error' AND f.captured_at>=?`,
+      `SELECT f.id, f.product_key,f.failed_rules_json,s.stale,s.flagged,s.suppressed,s.suppression_reason FROM findings f JOIN product_state s USING(product_key)
+ WHERE f.decision='undecided' AND f.verification='unverified' OR (s.flagged OR s.stale OR s.suppressed) AND f.rowid=(SELECT max(newest.rowid) FROM findings newest WHERE newest.product_key=f.product_key) OR f.outcome='error' AND f.captured_at>=?`,
       now(d) - day,
     ),
     searches: rows(
@@ -80,11 +80,13 @@ export function review(d: D) {
   };
 }
 export async function adminDashboard(d: D, _actor: AdminIdentity) {
+  const pending = review(d);
   return {
-    ...review(d),
+    review: pending,
+    failures: pending.failures,
     findings: rows(
       d,
-      'SELECT f.*,s.stale,s.flagged,s.suppressed FROM findings f JOIN product_state s USING(product_key) ORDER BY f.rowid DESC LIMIT 500',
+      'SELECT f.*,s.stale,s.flagged,s.suppressed,s.suppression_reason FROM findings f JOIN product_state s USING(product_key) ORDER BY f.rowid DESC LIMIT 500',
     ),
     overrides: rows(d, 'SELECT * FROM overrides'),
     searches: rows(d, 'SELECT * FROM retailer_runs ORDER BY rowid DESC LIMIT 100'),

@@ -67,10 +67,11 @@ function layout(d: D, r: Retailer, verified: boolean) {
     +verified,
     r,
   );
+  run(d, 'UPDATE retailer_state SET layout_hold=1 WHERE retailer=? AND unverified_streak>=2', r);
   if (
     run(
       d,
-      'UPDATE retailer_state SET layout_hold=1,last_layout_email_at=? WHERE retailer=? AND unverified_streak>=2 AND (last_layout_email_at IS NULL OR last_layout_email_at<=?)',
+      'UPDATE retailer_state SET last_layout_email_at=? WHERE retailer=? AND unverified_streak>=2 AND (last_layout_email_at IS NULL OR last_layout_email_at<=?)',
       t,
       r,
       t - 7 * day,
@@ -112,7 +113,7 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
     p ? JSON.stringify({ price: p.displayedPriceJpy, pack: p.packCount, flavors: p.flavors }) : null,
     f.id,
   );
-  if (ok)
+  if (ok && f.decision !== 'expired')
     run(
       d,
       'UPDATE runs SET verified_pages=verified_pages+1,accepted_at=coalesce(accepted_at,?) WHERE id=?',
@@ -121,9 +122,17 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
     );
   if (f.search_status && f.search_status !== 'ok') return;
   if (!exempt) layout(d, f.retailer, ok);
+  if (ok && p?.canMl && state(d, f.product_key).canMl && p.canMl !== state(d, f.product_key).canMl)
+    run(d, "UPDATE product_state SET suppression_reason='can_ml changed' WHERE product_key=?", f.product_key);
   const decision = decideProduct(
     state(d, f.product_key),
-    { ...v, outcome: ok || (v.outcome === 'error' && v.failedRules.includes('delivery')) ? v.outcome : f.outcome },
+    {
+      ...v,
+      outcome:
+        ok || (v.outcome === 'error' && v.failedRules.includes('delivery')) || v.outcome === 'not_found'
+          ? v.outcome
+          : f.outcome,
+    },
     new Date(f.captured_at),
   );
   const s = decision.state;

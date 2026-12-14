@@ -14,7 +14,11 @@ export function parseAmazon(input: SnapshotInput) {
   p.brand = text('#bylineInfo');
   p.detailBlock = text('#detailBullets_feature_div,#productOverview_feature_div');
   p.sellerBlock = text('#merchantInfo,#sellerProfileTriggerId,#merchant-info,#offer-display-features');
-  p.seller = text('#sellerProfileTriggerId') || p.sellerBlock;
+  const profile = text('#sellerProfileTriggerId');
+  const merchant = text('#merchantInfo,#merchant-info,#offer-display-features');
+  const soldBy = merchant.match(/(?:販売元|sold by)\s*[:：]?\s*(.+?)(?=出荷元|ships from|$)/i)?.[1]?.trim();
+  if (profile && soldBy && profile !== soldBy) p.failedRules.push('seller conflict');
+  p.seller = profile || soldBy || (/^(?:出荷元|ships from)/i.test(merchant) ? '' : merchant);
   const stock = text('#availability'),
     box = text('#buybox,#desktop_buybox');
   const amount =

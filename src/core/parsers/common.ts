@@ -15,7 +15,7 @@ export function allowed(r: Retailer, url: string) {
       !u.password &&
       !u.port &&
       hosts[r].includes(u.hostname) &&
-      !/[\s\\]/.test(url)
+      !/[\s\\<>"\p{Cc}]/u.test(url)
     );
   } catch {
     return false;
@@ -31,7 +31,7 @@ export function identity(r: Retailer, url: string) {
   return null;
 }
 export function price(text: string) {
-  const m = norm(text).match(/(?:¥\s*(\d+)|(\d+)\s*円)(?:\s*[~-〜–]\s*¥?\s*(\d+))?/);
+  const m = norm(text).match(/(?:¥\s*(\d+)(?![\d.])|(?<![\d.])(\d+)\s*円)(?:\s*[-~〜–]\s*¥?\s*(\d+)(?![\d.]))?/);
   if (!m) return null;
   const n = Number(m[1] ?? m[2]);
   return Math.min(n, Number(m[3] ?? n)) || null;
@@ -54,7 +54,7 @@ export function documentFor(input: SnapshotInput) {
       .trim();
   const visible = () =>
     $(
-      'script,style,noscript,template,[hidden],[aria-hidden=true],input[type=hidden],#all-offers-display,.aok-hidden,.a-hidden,[class*=lossleader_price],[id^=rnkInShopPrice],[class*=coupon],[class*=points],del,s',
+      'script,style,noscript,template,[hidden],[aria-hidden=true],input[type=hidden],#all-offers-display,.a-carousel-container,[class*=quick-view],[class*=recommend],[class*=subscriptionPurchase],.aok-hidden,.a-hidden,[class*=lossleader_price],[id^=rnkInShopPrice],[class*=coupon],[class*=points],del,s',
     ).remove();
   const clean = () => {
     visible();

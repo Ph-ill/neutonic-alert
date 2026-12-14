@@ -96,6 +96,8 @@ export function verifyContent(input: SnapshotInput): Verification {
     )
       errors.push('availability evidence');
     if (v.outcome === 'in_stock') {
+      if (/予約|pre[- ]?order|中古|\bused\b/.test(norm(q.condition_text + ' ' + q.availability_text)))
+        errors.push('condition conflict');
       if (!has(p.sellerBlock, q.seller) || norm(p.seller ?? '') !== norm(q.seller)) errors.push('seller evidence');
       if (
         q.price_jpy !== p.displayedPriceJpy ||
@@ -104,14 +106,17 @@ export function verifyContent(input: SnapshotInput): Verification {
       )
         errors.push('price evidence');
     }
-    const own = p.title + ' ' + p.detailBlock;
+    const own = (s: string) => has(p.title, s) || has(p.detailBlock, s);
     if (
       q.pack_count &&
-      has(own, q.evidence_pack) &&
-      new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(q.evidence_pack))
+      own(q.evidence_pack) &&
+      new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(q.evidence_pack)) &&
+      [p.title, p.detailBlock ?? ''].some((block) =>
+        new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(block)),
+      )
     )
       p.packCount = q.pack_count;
-    if (has(own, q.evidence_flavors)) p.flavors = q.flavors.filter((f) => has(q.evidence_flavors, f));
+    if (own(q.evidence_flavors)) p.flavors = q.flavors.filter((f) => has(q.evidence_flavors, f));
     p.canMl = q.can_ml;
     v.verified = !errors.length;
     return v;

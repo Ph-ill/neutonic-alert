@@ -326,3 +326,10 @@ it('req 6 Amazon brand as seller', async () => {
   expect(check(amazon, 'sellerProfileTriggerId', 'bylineInfo').parsed?.seller).toBe('');
 });
 it.todo('req 6, 9 rendered dry run matrix');
+it('requires whole price and pack tokens and a selling merchant', () => {
+  expect(check(amazon, '￥5,000', '￥5,000.95').verified).toBe(false);
+  expect(check(amazon, '', '', { pack_count: 2, evidence_pack: '2缶' }).parsed?.packCount).toBeNull();
+  expect(check(amazon, '</html>', '<div id="merchant-info">販売元 Other</div></html>').failedRules).toContain(
+    'seller conflict',
+  );
+});
