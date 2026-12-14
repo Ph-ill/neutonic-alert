@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run build
       - name: Validate container build

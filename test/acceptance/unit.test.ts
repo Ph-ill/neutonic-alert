@@ -43,7 +43,7 @@ it('req 25, 2, 13 tokens', async () => {
   });
 });
 it('req 3 code attempts', async () => {
-  const { d, signup, flush, count, advance } = setup();
+  const { d, app, flush, count, advance } = setup();
   d.config.smsEnabled = true;
   d.config.twilio = { accountSid: 'sid', authToken: 'key', from: '+18005550123' };
   vi.stubGlobal(
@@ -51,23 +51,29 @@ it('req 3 code attempts', async () => {
     vi.fn(async () => Response.json({ sid: 'ok' })),
   );
   const contact = '+819011112222';
-  await signup(contact);
+  const signupSms = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/signup',
+      payload: { contact, turnstileToken: 'test', consent: 'yes' },
+    });
+  await signupSms();
   await flush();
   expect(one(d, 'SELECT expires_at FROM tokens')).toEqual({ expires_at: +d.now() + 900000 });
   for (let i = 0; i < 5; i++) {
     if (i === 2) {
-      await signup(contact);
+      await signupSms();
       await flush();
     }
     await confirmCode(d, contact, 'invalid', { ip: '1.2.3.4', now: d.now() });
   }
   expect(count('tokens')).toBe(0);
   advance(hour);
-  await signup(contact);
+  await signupSms();
   await flush();
   expect(fetch).toHaveBeenCalledTimes(2);
   advance(day);
-  await signup(contact);
+  await signupSms();
   await flush();
   expect(fetch).toHaveBeenCalledTimes(3);
 });

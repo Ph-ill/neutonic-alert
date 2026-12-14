@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { setup, sample, amazon, key } from './support.js';
 import { day, hour, one, run, site } from '../../src/core/shared.js';
 import { acceptReport, botStatus, bounded, maxSnapshot, authenticateBot } from '../../src/core/bot.js';
+import { queueSignup } from '../../src/core/signup.js';
 import { maintainDisk } from '../../src/core/disk.js';
 import { state } from '../../src/core/findings.js';
 import { validEnv } from '../env.js';
@@ -20,6 +21,19 @@ const broken = () => {
   s.html = s.html.replace('corePrice_desktop', 'newSelector');
   return s;
 };
+it('queues SMS signups only with explicit consent', async () => {
+  const { d, app, count } = setup();
+  d.config.smsEnabled = true;
+  const input = { contact: '+18005550123', turnstileToken: 'test' };
+  const post = (consent?: unknown) =>
+    app.inject({ method: 'POST', url: '/api/signup', payload: { ...input, consent } });
+  expect((await queueSignup(d, input, { ip: '127.0.0.1', now: d.now() })).statusCode).toBe(400);
+  expect((await post()).statusCode).toBe(400);
+  expect((await post(true)).statusCode).toBe(400);
+  expect(count('signup_requests')).toBe(0);
+  expect((await post('yes')).statusCode).toBe(202);
+  expect(count('signup_requests')).toBe(1);
+});
 it('req 1, 2, 13 signup to unsubscribe and bounce resignup', async () => {
   const { app, signup, d, flush, count, job, subscribe } = setup();
   await signup();

@@ -262,12 +262,13 @@ type FrozenJob = Pick<Job, 'id' | 'subscriber_id' | 'message_ciphertext' | 'firs
 function retire(d: D, j: FrozenJob, rejected: boolean) {
   const { id, subscriber_id: sub } = j;
   if (rejected) {
-    if (!run(d, `UPDATE alert_queue SET status='failed',failed_at=?,last_error_code='rejected',
-      message_ciphertext=NULL,first_attempt_at=NULL WHERE id=? AND status IN ('sending','queued')`, now(d), id)) return;
+    run(d, `UPDATE alert_queue SET status='failed',failed_at=?,last_error_code='rejected',
+      message_ciphertext=NULL,first_attempt_at=NULL WHERE id=? AND status IN ('sending','queued')`, now(d), id);
     notify(d, 'Alert rejected', 'Resend rejected alert ' + id, 'rejected:' + id);
   } else if (!run(d, "DELETE FROM alert_queue WHERE id=? AND status IN ('sending','queued')", id)) return;
-  // A concurrent unsubscribe can remove the job after the provider accepted it.
+  // A definitive rejection frees capacity even if unsubscribe already removed the job.
   releaseAlertEmail(d, id);
+  if (rejected && !one(d, "SELECT 1 FROM subscribers WHERE id=?", sub)) return;
 
   if (!one(d, 'SELECT 1 FROM alert_deliveries WHERE id=?', id)) {
     if (!rejected)
