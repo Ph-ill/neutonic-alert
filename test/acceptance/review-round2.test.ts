@@ -356,6 +356,143 @@ it('sends one email and one delivery when a budget-deferred alert joins an open 
   expect(h.count('alert_deliveries', 'sent_at>' + (start + 7 * day))).toBe(1);
 });
 
+it('replaces a cap-deferred override with the newer verified price', async () => {
+  const h = setup();
+  await h.subscribe();
+  for (const price of [5000, 5500, 6050]) {
+    await offer(h, price);
+    await h.flush();
+    h.advance(1000);
+  }
+  const broken = sample(undefined, {}, +h.d.now());
+  broken.html = broken.html.replace('corePrice_desktop', 'newSelector');
+  const findingId = await h.make(broken).submit();
+  const actor = { subject: 'phill', email: h.d.config.adminEmail };
+  await adminSnapshot(h.d, actor, findingId);
+  await adminAction(h.d, actor, { action: 'override', findingId, confirmation: 'OVERRIDE' });
+  await h.flush();
+  expect(one(h.d, 'SELECT finding_id FROM pending_products')).toEqual({ finding_id: findingId });
+  h.advance(1000);
+  const latest = await offer(h, 7321);
+  await h.flush();
+  expect(h.count('alert_deliveries')).toBe(3);
+  h.advance(7 * day);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(4);
+  expect(alerts.at(-1)!.text.match(/7321 JPY/g)).toHaveLength(1);
+  expect(alerts.at(-1)!.text).not.toMatch(/manually verified|5000 JPY/);
+  expect(h.count('alert_deliveries')).toBe(4);
+  expect(one(h.d, 'SELECT finding_id,manually_verified FROM alert_deliveries WHERE sent_at>?', +h.d.now() - 7 * day))
+    .toEqual({ finding_id: latest, manually_verified: 0 });
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(1);
+});
+
+it('replays the same frozen email after the weekly cap reopens across midnight', async () => {
+  const h = setup();
+  await h.subscribe();
+  h.advance(day - 90000);
+  const calls: typeof h.d.email.messages = [];
+  h.d.email.send = async m => {
+    calls.push(m);
+    if (calls.length === 1) {
+      h.d.email.messages.push(m);
+      throw Error('accepted, response lost');
+    }
+    return 'accepted';
+  };
+  await offer(h, 5000);
+  await h.flush();
+  const id = calls[0]!.idempotencyKey;
+  const frozen = one(h.d, 'SELECT id,message_ciphertext FROM alert_queue WHERE id=?', id);
+  expect(h.count('pending_products')).toBe(0);
+  // Simulate three deliveries becoming visible after the first provider attempt.
+  const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
+  for (let i = 0; i < 3; i++)
+    run(h.d, "INSERT INTO alert_deliveries(id,subscriber_id,sent_at,kind) VALUES (?,?,?,'alert')",
+      'prior-' + i, sub, start - 6 * day + i * 1000);
+  h.advance(60000);
+  await h.job('new_subscriber_alerts');
+  await h.flush();
+  expect(calls).toHaveLength(1);
+  expect(one(h.d, "SELECT id,message_ciphertext FROM alert_queue WHERE status='queued'")).toEqual(frozen);
+  expect((await weeklyCap(h.d, sub)).allowed).toBe(false);
+  h.advance(30000);
+  h.d.config.resendDailyLimit = 0;
+  await h.flush();
+  expect(calls).toEqual([calls[0], calls[0]]);
+  expect(stock(h.d.email.messages)).toHaveLength(1);
+  expect(calls[1]!.text.match(/^amazon\.co\.jp$/gm)).toHaveLength(1);
+  expect(one(h.d, "SELECT id,attempts FROM alert_queue WHERE status='sent'")).toEqual({ id, attempts: 2 });
+  expect(h.count('email_budget', "job_key='alert_queue:" + id + "'")).toBe(1);
+  expect(h.count('alert_deliveries')).toBe(4);
+  expect(one(h.d, 'SELECT id FROM alert_deliveries WHERE sent_at=?', +h.d.now())).toEqual({ id });
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(3);
+});
+
+it('includes the full catalog when a live alert sends before the first ten-minute scan', async () => {
+  const h = setup();
+  await h.make(sample(rakuten)).submit();
+  await h.make(sample(yahoo)).submit();
+  await h.subscribe();
+  h.advance(60000);
+  await offer(h, 5500);
+  await h.flush();
+  await h.job('new_subscriber_alerts');
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(1);
+  for (const retailer of ['amazon.co.jp', rakuten, yahoo])
+    expect(alerts[0]!.text.split('\n').filter(line => line === retailer)).toHaveLength(1);
+  expect(h.count('alert_deliveries')).toBe(1);
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(1);
+});
+
+it('never repeats an absorbed product in a later email', async () => {
+  const h = setup();
+  await h.subscribe();
+  h.d.config.resendDailyLimit = 1; // Confirmation took the slot.
+  await offer(h, 5000);
+  await h.flush();
+  await h.make(sample(rakuten)).submit();
+  await h.job('new_subscriber_alerts');
+  h.advance(day);
+  await h.flush();
+  h.d.config.resendDailyLimit = 95;
+  await offer(h, 5500);
+  await h.flush();
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(2);
+  h.advance(7 * day);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]!.text.match(/^rakuten\.co\.jp$/gm)).toHaveLength(1);
+  expect(alerts[1]!.text).not.toContain(rakuten);
+  expect(alerts[1]!.text.match(/5500 JPY/g)).toHaveLength(1);
+  expect(h.count('alert_deliveries')).toBe(2);
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(0);
+});
+
+it('rolls back the reservation, frozen message and pending set together on a failed claim', async () => {
+  const h = setup();
+  await h.subscribe();
+  const finding = await offer(h, 5000);
+  const before = h.count('email_budget');
+  h.d.db.exec(`CREATE TEMP TRIGGER abort_claim BEFORE UPDATE OF status ON alert_queue
+    WHEN NEW.status='sending' BEGIN SELECT RAISE(ABORT, 'claim interrupted'); END`);
+  await expect(h.flush()).rejects.toThrow('claim interrupted');
+  expect(h.count('email_budget')).toBe(before);
+  expect(h.count('alert_queue', "status='queued' AND message_ciphertext IS NULL AND attempts=0")).toBe(1);
+  expect(one(h.d, 'SELECT finding_id FROM pending_products')).toEqual({ finding_id: finding });
+  expect(stock(h.d.email.messages)).toHaveLength(0);
+  h.d.db.exec('DROP TRIGGER abort_claim');
+  await h.flush();
+  expect(stock(h.d.email.messages)).toHaveLength(1);
+  expect(h.count('pending_products')).toBe(0);
+  expect(h.count('email_budget')).toBe(before + 1);
+  expect(h.count('alert_deliveries')).toBe(1);
+});
+
 it('lists every current failure in admin and only the last day in the daily digest', async () => {
   const h = setup();
   await h.subscribe();
