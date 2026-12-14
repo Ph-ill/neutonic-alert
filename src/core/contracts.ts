@@ -20,7 +20,7 @@ export interface SnapshotUpload { runId: string; key: string; contentType: strin
 export interface SnapshotInput { html: string; page: ReportPage; retailer: Retailer }
 export interface ParsedProduct {
   title: string; embeddedTitle: string | null; brand: string | null; seller: string | null; productId: string | null;
-  displayedPriceJpy: number | null; embeddedPriceJpy: number | null; flavors: string[]; packCount: number | null; canMl: number | null;
+  displayedPriceJpy: number | null; embeddedPriceJpy: number | null; flavors: string[]; packCount: number | null; packUnit?: string | null; canMl: number | null;
   buyable: boolean; unavailable: boolean; japanese: boolean; japanDelivery: boolean;
   titleBlock: string | null; offerBlock: string | null; detailBlock: string | null; sellerBlock: string | null;
   failedRules: string[];

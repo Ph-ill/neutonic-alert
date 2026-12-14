@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
-it('req 23 exposes healthz and leaves core routes unavailable in run A', async () => {
+it('req 23 exposes healthz and fails closed without dependencies', async () => {
   const app = buildApp();
   try {
     const response = await app.inject({ method: 'GET', url: '/healthz' });

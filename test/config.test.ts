@@ -1,11 +1,6 @@
+import {validEnv} from "./env.js"
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-export const validEnv = (): NodeJS.ProcessEnv => ({
-  DATA_KEY: 'ab'.repeat(32), LOOKUP_KEY: 'cd'.repeat(32), BOT_HMAC_SECRET: 'ef'.repeat(32),
-  BOT_BEARER_TOKEN: 'b'.repeat(40), TURNSTILE_SECRET_KEY: 't'.repeat(40), RESEND_API_KEY: 're_' + 'r'.repeat(32),
-  RESEND_SUPPRESSION_READ_TOKEN: 're_' + 's'.repeat(32), TELEGRAM_BOT_TOKEN: '123456:' + 'T'.repeat(35),
-  TELEGRAM_CHAT_ID: '-1002220894500', ACCESS_AUDIENCE: 'a'.repeat(64), ACCESS_TEAM_DOMAIN: 'example.cloudflareaccess.com'
-});
 describe('req 29 startup config', () => {
   it('loads valid keys; SMS defaults false without Twilio or backup secrets', () => {
     const config = loadConfig(validEnv());
@@ -23,4 +18,11 @@ describe('req 29 startup config', () => {
     expect(loadConfig(env).twilio?.from).toBe('+18005550123');
     expect(() => loadConfig({ ...env, TWILIO_FROM: 'local' })).toThrow('Twilio');
   });
+});
+
+it('loads a positive, configurable shared Resend budget', () => {
+  expect(loadConfig(validEnv()).resendDailyLimit).toBe(95);
+  expect(loadConfig({ ...validEnv(), RESEND_DAILY_LIMIT: '250' }).resendDailyLimit).toBe(250);
+  for (const value of ['0', '-1', '1.5', 'bad', 'Infinity'])
+    expect(() => loadConfig({ ...validEnv(), RESEND_DAILY_LIMIT: value })).toThrow('RESEND_DAILY_LIMIT');
 });

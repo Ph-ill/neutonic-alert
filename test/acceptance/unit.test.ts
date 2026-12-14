@@ -1,53 +1,188 @@
-import { describe, it } from 'vitest';
-
-// Run B enables these after implementing core logic. Expected behavior is the contract.
-describe('unit acceptance from PLAN Testing', () => {
-  // Expected: Turnstile runs first; email accepted, SMS off rejects phone with the specified message; when enabled +1/+81 accepted, local formats ask country code, abc invalid, other countries rejected.
-  it.todo("req 1 signup classification");
-
-  // Expected: Generate 128-bit unsubscribe tokens; AES-256-GCM authenticated encryption; HMAC lookups; confirm tokens single-use and hashed; GET never consumes; TTL starts on send.
-  it.todo("req 25, 2, 13 tokens");
-
-  // Expected: Five wrong SMS codes across resends in 24h invalidate the current code and block new codes until the contact window ends; SMS code expires at 15 min.
-  it.todo("req 3 code attempts");
-
-  // Expected: Standalone Latin case-insensitive or Japanese bounded token required; title look-alike markers rejected unless allowlisted seller is confirmed in snapshot; buyable/unavailable both or neither yields unverified.
-  it.todo("req 6 brand and signal rules");
-
-  // Expected: NFKC, whitespace and bracketed promo normalization; containment with shorter at least 60 percent and brand required; each original title passes brand/look-alike rules independently.
-  it.todo("req 6, 10 title comparison");
-
-  // Expected: Require location widget, お届け先, recognized NNN-NNNN or prefecture, and currencyOfPreference JPY; country/city/日本/empty/missing => error.
-  it.todo("req 6 Amazon location");
-
-  // Expected: Enabled cart button and signals only in item blocks; ignore reviews, banner alt, rails and page chrome; evidence pack/flavors must occur in own title/detail.
-  it.todo("req 6, 11 block-scoped matching");
-
-  // Expected: Compare displayed featured offer price against last verified in-stock baseline; >=5 percent alerts including exactly 5 percent; rejected prices never update baseline; seller-only change does not alert.
-  it.todo("req 10 price baseline");
-
-  // Expected: NFKC lowercase trim and set comparison; ordering/duplicates irrelevant; transitions to or from empty never alert.
-  it.todo("req 10 flavors");
-
-  // Expected: Restock alerts once; identical report no alert; two consecutive verified gone checks reset; seven errors/not_found/blocked or seven unverified gone checks mark stale without resetting in-stock.
-  it.todo("req 10 diff stale gone");
-
-  // Expected: Verified in-stock, two verified gone checks or admin clear remove stale; single verified gone does not clear it.
-  it.todo("req 10 stale clearing");
-
-  // Expected: Suppressed key still updates state but never alerts; only Phill clears suppression.
-  it.todo("req 16 suppression");
-
-  // Expected: Verify bearer plus HMAC-SHA256 over METHOD newline PATH newline TIMESTAMP newline NONCE newline SHA256(raw body); replay rejected; +/-5 min accepted boundary, outside rejected.
-  it.todo("req 27 bot signatures");
-
-  // Expected: Retailer plus product_id; ASIN canonical Amazon id; Rakuten shop/item case preserved; Yahoo srid equals URL item; separate pack/flavor products remain separate keys.
-  it.todo("req 8, 10 product key");
-
-  // Expected: At most three alert/digest/new-subscriber sends in any rolling seven days; held changes coalesce into one digest when capacity returns.
-  it.todo("req 12 weekly cap");
-
-  // Expected: Unsubscribe retains only contact HMAC and date; fresh double opt-in required for resignup then tombstone removed.
-  it.todo("req 13, 25 tombstone");
-
+import { expect, it, vi } from 'vitest';
+import { classifyContact } from '../../src/core/signup.js';
+import { confirmCode, issueToken } from '../../src/core/confirm.js';
+import { day, hmac, hour, one, open } from '../../src/core/shared.js';
+import { compareTitles, productKey, verifyContent } from '../../src/core/rules.js';
+import { decideProduct } from '../../src/core/decisions.js';
+import { authenticateBot } from '../../src/core/bot.js';
+import { amazon, check, empty, rakuten, sample, setup, yahoo } from './support.js';
+import type { Verification, ProductState } from '../../src/core/contracts.js';
+function stock(price = 5000, flavors = ['ピーチ']) {
+  const v = verifyContent(sample());
+  expect(v.verified).toBe(true);
+  v.parsed!.displayedPriceJpy = price;
+  v.parsed!.flavors = flavors;
+  return v;
+}
+const advance = (s: ProductState, v: Verification) => decideProduct(s, v, new Date());
+const gone: Verification = { outcome: 'delisted', verified: true, parsed: null, failedRules: [] };
+it('req 1 signup classification', async () => {
+  expect(classifyContact(' A@Example.test ', false)).toEqual({ channel: 'email', normalized: 'a@example.test' });
+  for (const n of ['+18005550123', '+819012345678']) {
+    expect(classifyContact(n, false)).toEqual({ error: "Phone alerts aren't available yet, please use email." });
+    expect(classifyContact(n, true)).toMatchObject({ channel: 'sms' });
+  }
+  expect(classifyContact('09012345678', true)).toEqual({ error: 'Include your country code, e.g. +81…' });
+  for (const x of ['abc', '+44123456789'])
+    expect(classifyContact(x, true)).toEqual({ error: 'Enter a valid email or phone number' });
+});
+it('req 25, 2, 13 tokens', async () => {
+  const { d, signup, advance, flush } = setup(),
+    token = issueToken(d, 16);
+  expect(Buffer.from(token.plaintext, 'base64url')).toHaveLength(16);
+  expect(open(d, token.ciphertext)).toBe(token.plaintext);
+  expect(token.hmac).toBe(hmac(d, token.plaintext));
+  token.ciphertext[14] = 0xff - token.ciphertext[14]!;
+  expect(() => open(d, token.ciphertext)).toThrow();
+  await signup();
+  advance(hour);
+  await flush();
+  expect(one(d, 'SELECT sent_at,expires_at FROM tokens')).toEqual({
+    sent_at: +d.now(),
+    expires_at: +d.now() + 2 * day,
+  });
+});
+it('req 3 code attempts', async () => {
+  const { d, signup, flush, count, advance } = setup();
+  d.config.smsEnabled = true;
+  d.config.twilio = { accountSid: 'sid', authToken: 'key', from: '+18005550123' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ sid: 'ok' })),
+  );
+  const contact = '+819011112222';
+  await signup(contact);
+  await flush();
+  expect(one(d, 'SELECT expires_at FROM tokens')).toEqual({ expires_at: +d.now() + 900000 });
+  for (let i = 0; i < 5; i++) {
+    if (i === 2) {
+      await signup(contact);
+      await flush();
+    }
+    await confirmCode(d, contact, 'invalid', { ip: '1.2.3.4', now: d.now() });
+  }
+  expect(count('tokens')).toBe(0);
+  advance(hour);
+  await signup(contact);
+  await flush();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  advance(day);
+  await signup(contact);
+  await flush();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+it('req 6 brand and signal rules', async () => {
+  expect(check(yahoo, 'Neutonic', 'XNeutonic').verified).toBe(false);
+  expect(check(yahoo, 'Neutonic', 'Neutonic-style').verified).toBe(false);
+  expect(check(amazon, '在庫あり', '在庫あり 在庫切れ').verified).toBe(false);
+  expect(check(amazon, '在庫あり', '').verified).toBe(false);
+});
+it('req 6, 10 title comparison', async () => {
+  expect(compareTitles('【特価】 Ｎｅｕｔｏｎｉｃ １２缶', 'Neutonic 12缶')).toBe(true);
+  expect(compareTitles('Other Drink', 'Other Drink')).toBe(false);
+  expect(compareTitles('Neutonic', 'Neutonic something very long')).toBe(false);
+});
+it('req 6 Amazon location', async () => {
+  expect(check(amazon, '100-0001', '東京都').verified).toBe(true);
+  expect(check(amazon, 'お届け先', 'Deliver to').outcome).toBe('error');
+});
+it('req 6, 11 block-scoped matching', async () => {
+  expect(check(yahoo, '<button', '<button disabled').verified).toBe(false);
+  expect(check(amazon).parsed).toMatchObject({ flavors: ['ピーチ'], packCount: 12 });
+});
+it('req 10 price baseline', async () => {
+  const s = advance(empty, stock()).state;
+  expect(advance(s, stock(5249)).alert).toBeNull();
+  expect(advance(s, stock(5250)).alert).toBe('price');
+  expect(advance(s, stock(4750)).alert).toBe('price');
+  expect(advance(s, { ...stock(7000), verified: false }).state.verifiedPriceJpy).toBe(5000);
+  const change = stock();
+  change.parsed!.seller = 'Other';
+  expect(advance(s, change).alert).toBeNull();
+});
+it('req 10 flavors', async () => {
+  const s = advance(empty, stock(100, [' A ', 'Ｂ'])).state;
+  expect(advance(s, stock(100, ['b', 'a', 'a'])).alert).toBeNull();
+  expect(advance(s, stock(100, ['c'])).alert).toBe('flavors');
+  const none = advance(s, stock(100, []));
+  expect(none.alert).toBeNull();
+  expect(advance(none.state, stock(100, ['c'])).alert).toBeNull();
+});
+it('req 10 diff stale gone', async () => {
+  const first = advance(empty, stock());
+  expect(first.alert).toBe('restock');
+  expect(advance(first.state, stock()).alert).toBeNull();
+  for (const outcome of ['not_found', 'blocked', 'error', 'delisted'] as const) {
+    let s = first.state;
+    for (let i = 0; i < 7; i++) s = advance(s, { ...gone, verified: false, outcome }).state;
+    expect(s).toMatchObject({ stale: true, inStock: true });
+  }
+});
+it('req 10 stale clearing', async () => {
+  const s = { ...empty, stale: true, inStock: true };
+  expect(advance(s, stock()).state.stale).toBe(false);
+  const first = advance(s, gone);
+  expect(first.state.stale).toBe(true);
+  expect(advance(first.state, gone).state).toMatchObject({ inStock: false, stale: false });
+});
+it('req 16 suppression', async () => {
+  const decision = advance({ ...empty, suppressed: true }, stock());
+  expect(decision.alert).toBeNull();
+  expect(decision.state).toMatchObject({ inStock: true, suppressed: true });
+});
+it('req 27 bot signatures', async () => {
+  const { d, sign } = setup();
+  for (const skew of [-300000, 300000]) {
+    const a = sign('/api/bot/report', Buffer.from('raw'), 'POST', skew);
+    for (const bad of [
+      { ...a, bearer: 'bad' },
+      { ...a, rawBody: Buffer.from('other') },
+      { ...a, path: '/other' },
+    ])
+      await expect(authenticateBot(d, bad)).rejects.toMatchObject({ statusCode: 401 });
+    await authenticateBot(d, a);
+    await expect(authenticateBot(d, a)).rejects.toMatchObject({ statusCode: 401 });
+  }
+  await expect(authenticateBot(d, sign('/status', undefined, 'GET', 301000))).rejects.toMatchObject({
+    statusCode: 401,
+  });
+});
+it('req 8, 10 product key', async () => {
+  expect(productKey(rakuten, 'Store/Drink')).toBe('rakuten.co.jp:Store/Drink');
+  expect(productKey(amazon, 'A')).not.toBe(productKey(yahoo, 'A'));
+  expect(productKey(yahoo, 'a')).not.toBe(productKey(yahoo, 'a-2'));
+});
+it('req 12 weekly cap', async () => {
+  const { d, subscribe, make, flush, count, advance } = setup();
+  await subscribe();
+  for (const n of [5000, 6000, 7000, 8000, 9000]) {
+    const s = sample(amazon, { price_jpy: n, evidence_price: '￥' + n });
+    s.html = s.html.replace('￥5,000', '￥' + n);
+    await make(s).submit();
+    await flush();
+  }
+  expect(count('alert_deliveries')).toBe(3);
+  // The two held price changes are one unattempted intent, so the digest keeps the latest.
+  expect(count('pending_products')).toBe(1);
+  advance(7 * day);
+  await flush();
+  expect(count('alert_deliveries', "kind='digest'")).toBe(1);
+  expect(d.email.messages.filter(m => m.text.includes('9000 JPY'))).toHaveLength(1);
+  expect(count('pending_products')).toBe(0);
+});
+it('req 13, 25 tombstone', async () => {
+  const { d, subscribe, app, count, signup, flush } = setup();
+  const token = await subscribe();
+  await app.inject({ method: 'POST', url: '/u/' + token });
+  expect(count('subscribers')).toBe(0);
+  expect(one(d, 'SELECT * FROM tombstones')).toEqual({
+    contact_hmac: hmac(d, 'a@example.test'),
+    deleted_at: +d.now(),
+  });
+  await signup();
+  await flush();
+  expect(count('tombstones')).toBe(1);
+  expect(count('subscribers', "status='pending'")).toBe(1);
+  await subscribe();
+  expect(count('tombstones')).toBe(0);
 });
