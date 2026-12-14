@@ -152,13 +152,14 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
   const s = decision.state;
   run(
     d,
-    `UPDATE product_state SET in_stock=?,last_verified_price_jpy=?,flavors_json=?,latest_verified_in_stock_at=?,latest_finding_id=CASE WHEN ? THEN ? ELSE latest_finding_id END,gone_streak=?,stale_streak=?,unverified_gone_streak=?,stale=?,flagged=? WHERE product_key=?`,
+    `UPDATE product_state SET in_stock=?,last_verified_price_jpy=?,flavors_json=?,latest_verified_in_stock_at=?,latest_finding_id=CASE WHEN ? THEN ? WHEN ?>=2 THEN NULL ELSE latest_finding_id END,gone_streak=?,stale_streak=?,unverified_gone_streak=?,stale=?,flagged=? WHERE product_key=?`,
     +s.inStock,
     s.verifiedPriceJpy,
     JSON.stringify(s.flavors),
     s.latestVerifiedInStockAt?.getTime() ?? null,
     +(ok && v.outcome === 'in_stock'),
     f.id,
+    s.goneStreak,
     s.goneStreak,
     s.staleStreak,
     s.unverifiedGoneStreak,

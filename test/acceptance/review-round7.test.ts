@@ -1,35 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { ResendEmail } from '../../src/adapters/resend.js';
-import { adminAction, adminSnapshot, review } from '../../src/core/admin.js';
+import { alerts, override, queued, rejectStock } from './delivery-support.js';
+import { review } from '../../src/core/admin.js';
 import { sendQueuedEmail } from '../../src/core/delivery.js';
 import { day, one, run } from '../../src/core/shared.js';
 import { amazon, rakuten, sample, setup, start } from './support.js';
-
-type Harness = ReturnType<typeof setup>;
-const alerts = (h: Harness) => h.d.email.messages.filter(m => m.subject === 'Neutonic Japan stock alert');
-const queued = (h: Harness) => one<{ id: string }>(h.d, "SELECT id FROM alert_queue WHERE status='queued'")!.id;
-
-function rejectStock(h: Harness, status: number) {
-  const calls: typeof h.d.email.messages = [];
-  const send = h.d.email.send.bind(h.d.email);
-  const resend = new ResendEmail('test', 'test', async () => new Response(null, { status }));
-  h.d.email.send = async m => {
-    if (m.unsubscribeUrl === null) return send(m);
-    calls.push(m);
-    return resend.send(m);
-  };
-  return { calls, send };
-}
-
-async function override(h: Harness) {
-  const broken = sample();
-  broken.html = broken.html.replace('corePrice_desktop', 'newSelector');
-  const findingId = await h.make(broken).submit();
-  const actor = { subject: 'phill', email: h.d.config.adminEmail };
-  await adminSnapshot(h.d, actor, findingId);
-  await adminAction(h.d, actor, { action: 'override', findingId, confirmation: 'OVERRIDE' });
-  return findingId;
-}
 
 it.each([400, 401, 403, 422])('stops after one Resend %i even across catalog scans', async status => {
   const h = setup();
@@ -108,7 +82,7 @@ it('delivers an override alone as the first ordinary alert', async () => {
     .toEqual({ finding_id: finding, kind: 'alert', manually_verified: 1 });
   expect(h.count('overrides', 'subscribers_reached=1')).toBe(1);
   expect(h.count('pending_products')).toBe(0);
-  expect(h.count('subscribers', 'new_subscriber_alerted_at IS NOT NULL')).toBe(1);
+  expect(h.count('subscribers', 'new_subscriber_alerted_at IS NULL')).toBe(1);
 });
 
 it('drops only the aged catalog item after a budget delay', async () => {

@@ -12,19 +12,17 @@ interface Finding {
   decision: string;
   evidence_json: string;
 }
+// The current evidence pointer changes on override, verified stock or confirmed absence.
+// A single verified absence pauses automatic evidence but cannot revoke an override.
 const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN products p ON p.key=f.product_key
- JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND
- NOT EXISTS (SELECT 1 FROM findings later WHERE later.product_key=f.product_key AND later.rowid>f.rowid
- AND (later.decision='overridden' OR (later.verification='verified' AND later.outcome IN ('not_in_stock','delisted')
- AND NOT EXISTS (SELECT 1 FROM findings back WHERE back.product_key=f.product_key AND back.rowid>later.rowid
- AND back.verification='verified' AND back.outcome='in_stock')))) AND
- ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0)
- OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
+ JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND s.latest_finding_id=f.id
+ AND (f.decision='overridden' OR (f.decision='approved' AND f.verification='verified'
+ AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND NOT EXISTS (
+ SELECT 1 FROM findings later WHERE later.product_key=f.product_key AND later.rowid>f.rowid
+ AND later.verification='verified' AND later.outcome IN ('not_in_stock','delisted'))))`;
 function evidence(d: D, id: string) {
-  const intent = one<Finding>(d, eligible + ' AND f.id=?', id);
-  if (intent?.decision === 'overridden') return intent;
-  return one<Finding>(d, eligible + ` AND f.id=(SELECT latest_finding_id FROM product_state
-    WHERE product_key=(SELECT product_key FROM findings WHERE id=?))`, id);
+  return one<Finding>(d, eligible + ` AND f.product_key=(SELECT product_key FROM findings WHERE id=?)
+    AND (f.decision!='overridden' OR f.id=?)`, id, id);
 }
 function publicText(f: Finding) {
   const { price, flavors, pack, packUnit } = JSON.parse(f.evidence_json);
@@ -54,7 +52,6 @@ function coalesceTelegram(d: D, findingId: string, product: string) {
   return true;
 }
 // Leave covered products off the queue until evidence changes or they need cleanup.
-// A newer intent may be an override, which does not update latest_finding_id.
 function hasWork(d: D, sub: string) {
   return one(d, `SELECT 1 FROM pending_products p JOIN product_state s USING(product_key)
     LEFT JOIN expired_alert_products e USING(subscriber_id,product_key)
@@ -63,7 +60,7 @@ function hasWork(d: D, sub: string) {
     JOIN findings intent ON intent.id=p.finding_id
     JOIN subscribers sub ON sub.id=p.subscriber_id
     WHERE p.subscriber_id=? AND (e.job_id IS NULL OR intent.rowid>old.rowid OR latest.rowid>old.rowid
-      OR s.suppressed OR s.gone_streak>=2 OR (s.in_stock=0 AND intent.decision!='overridden')
+      OR s.suppressed OR s.latest_finding_id IS NULL
       OR (p.catalog_only AND (sub.new_subscriber_alerted_at IS NOT NULL OR s.latest_verified_in_stock_at<?)))`,
     sub, now(d) - 2 * day);
 }
@@ -90,6 +87,7 @@ function offer(d: D, sub: string, product: string, id: string, catalogOnly: bool
 export function queueAlerts(d: D, id: string, decision: Decision) {
   if (!decision.alert || decision.flagged || decision.state.suppressed) return;
   const product = decision.state.key;
+  run(d, "UPDATE subscribers SET catalog_blocked=0 WHERE status='confirmed' AND catalog_blocked=1");
   for (const s of rows<{ id: string }>(d, "SELECT id FROM subscribers WHERE status='confirmed'")) {
     offer(d, s.id, product, id, false);
     schedulePending(d, s.id);
@@ -99,26 +97,24 @@ export function queueAlerts(d: D, id: string, decision: Decision) {
 function catalog(d: D) {
   return rows<Finding>(
     d,
-    eligible +
-      " AND s.latest_finding_id=f.id AND f.decision='approved' AND s.latest_verified_in_stock_at>=? AND NOT EXISTS (SELECT 1 FROM flags WHERE finding_id=f.id)",
+    eligible + " AND f.decision='approved' AND s.latest_verified_in_stock_at>=?",
     now(d) - 2 * day,
   );
 }
 export function initialAlerts(d: D) {
   // An unchanged verification can supersede an expired key without triggering queueAlerts.
-  for (const s of rows<{ id: string }>(d, `SELECT id FROM subscribers WHERE status='confirmed'
+  for (const s of rows<{ id: string }>(d, `SELECT id FROM subscribers WHERE status='confirmed' AND catalog_blocked=0
     AND EXISTS (SELECT 1 FROM expired_alert_products e WHERE e.subscriber_id=subscribers.id)
     AND NOT EXISTS (SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id
-      AND (q.status IN ('queued','sending') OR q.last_error_code='rejected'))`))
+      AND q.status IN ('queued','sending'))`))
     schedulePending(d, s.id);
   const items = catalog(d);
   if (!items.length) return;
   for (const s of rows<{ id: string }>(
     d,
-    `SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL
+    `SELECT id FROM subscribers WHERE status='confirmed' AND catalog_blocked=0 AND new_subscriber_alerted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id
-       AND ((q.status IN ('queued','sending') AND q.message_ciphertext IS NOT NULL)
-         OR (q.status='failed' AND q.last_error_code='rejected')))`,
+       AND q.status IN ('queued','sending') AND q.message_ciphertext IS NOT NULL)`,
   )) {
     for (const f of items) offer(d, s.id, f.product_key, f.id, true);
     schedulePending(d, s.id, 'new_subscriber');
@@ -128,7 +124,11 @@ function cap(d: D, id: string) {
   const t = now(d),
     row = one<{ sent_at: number }>(
       d,
-      'SELECT sent_at FROM alert_deliveries WHERE subscriber_id=? AND sent_at>? ORDER BY sent_at DESC LIMIT 1 OFFSET 2',
+      `SELECT sent_at FROM alert_deliveries WHERE subscriber_id=? AND sent_at>?
+       UNION ALL SELECT first_attempt_at FROM ambiguous_alerts WHERE subscriber_id=? AND first_attempt_at>?
+       ORDER BY sent_at DESC LIMIT 1 OFFSET 2`,
+      id,
+      t - 7 * day,
       id,
       t - 7 * day,
     );
@@ -231,26 +231,21 @@ interface Message {
 function composeProducts(d: D, j: Job) {
   const sub = j.subscriber_id;
   // A live change may beat the ten-minute catalog scan to the first send.
-  const fresh = new Set<string>();
-  if (j.new_subscriber_alerted_at === null) {
-    for (const f of catalog(d)) {
-      offer(d, sub, f.product_key, f.id, true);
-      fresh.add(f.id);
-    }
-  }
+  if (j.new_subscriber_alerted_at === null)
+    for (const f of catalog(d)) offer(d, sub, f.product_key, f.id, true);
+
+  // Eligibility can be temporary. Age and prior catalog delivery are independent of flags.
+  run(d, `DELETE FROM pending_products AS p WHERE subscriber_id=? AND EXISTS (
+    SELECT 1 FROM product_state s WHERE s.product_key=p.product_key
+    AND (s.suppressed OR s.latest_finding_id IS NULL
+      OR (p.catalog_only AND (? IS NOT NULL OR s.latest_verified_in_stock_at<?))))`,
+    sub, j.new_subscriber_alerted_at, now(d) - 2 * day);
   type Item = Finding & { catalog_only: number };
   const items: Item[] = [], overrides: Item[] = [];
-  for (const p of rows<{ product_key: string; finding_id: string; catalog_only: number; terminal: number }>(
-    d, `SELECT p.*, (s.in_stock=0 OR s.suppressed OR s.gone_streak>=2) AS terminal
-        FROM pending_products p JOIN product_state s USING(product_key)
-        WHERE subscriber_id=? ORDER BY product_key`, sub,
+  for (const p of rows<{ finding_id: string; catalog_only: number }>(
+    d, 'SELECT finding_id,catalog_only FROM pending_products WHERE subscriber_id=? ORDER BY product_key', sub,
   )) {
     const f = evidence(d, p.finding_id);
-    // An override can be the first evidence of stock. Temporary gaps retain the intent.
-    if ((!f && p.terminal) || (f && p.catalog_only && !fresh.has(f.id))) {
-      run(d, 'DELETE FROM pending_products WHERE subscriber_id=? AND product_key=?', sub, p.product_key);
-      continue;
-    }
     if (!f || covered(d, sub, f)) continue;
     const target = j.new_subscriber_alerted_at === null && f.decision === 'overridden' ? overrides : items;
     target.push({ ...f, catalog_only: p.catalog_only });
@@ -274,6 +269,8 @@ function retire(d: D, j: FrozenJob, rejected: boolean) {
   } else if (!run(d, "DELETE FROM alert_queue WHERE id=? AND status IN ('sending','queued')", id)) return;
 
   if (!one(d, 'SELECT 1 FROM alert_deliveries WHERE id=?', id)) {
+    if (!rejected)
+      run(d, 'INSERT INTO ambiguous_alerts VALUES (?,?,?)', id, sub, j.first_attempt_at);
     // Older builds marked the first catalog sent at freeze time.
     run(d, `UPDATE subscribers SET new_subscriber_alerted_at=NULL WHERE id=? AND new_subscriber_alerted_at=?
       AND NOT EXISTS (SELECT 1 FROM alert_deliveries WHERE subscriber_id=?)`, sub, j.first_attempt_at, sub);
@@ -283,7 +280,10 @@ function retire(d: D, j: FrozenJob, rejected: boolean) {
       if (!rejected) run(d, 'INSERT INTO expired_alert_products VALUES (?,?,?,?)', sub, f.product_key, id, f.id);
     }
   }
-  if (rejected && !one(d, 'SELECT 1 FROM alert_queue WHERE id=? AND follow_up=1', id)) return;
+  if (rejected && !one(d, 'SELECT 1 FROM alert_queue WHERE id=? AND follow_up=1', id)) {
+    run(d, 'UPDATE subscribers SET catalog_blocked=1 WHERE id=?', sub);
+    return;
+  }
   schedulePending(d, sub, 'alert', 60000);
 }
 export function recoverAlertQueue(d: D) {
@@ -389,7 +389,9 @@ export async function sendQueuedEmail(d: D, id: string) {
   } catch (error) {
     d.db.transaction(() => {
       const rejected = error instanceof EmailRejected;
-      if (!confirm && (rejected || now(d) - (j.first_attempt_at ?? t) >= day)) retire(d, j, rejected);
+      const firstAttempt = j.first_attempt_at ?? t;
+      if (!confirm && (rejected || now(d) - firstAttempt >= day))
+        retire(d, { ...j, first_attempt_at: firstAttempt }, rejected);
       else retry(d, 'alert_queue', id);
     })();
     return;
@@ -432,7 +434,7 @@ export async function sendQueuedEmail(d: D, id: string) {
         provider,
         +items.some((f) => f.decision === 'overridden'),
       );
-      if (j.new_subscriber_alerted_at === null)
+      if (j.new_subscriber_alerted_at === null && items.some(f => f.decision !== 'overridden'))
         run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', sent, sub);
       run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='failed' AND last_error_code='rejected'", sub);
       schedulePending(d, sub);

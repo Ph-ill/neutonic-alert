@@ -174,6 +174,7 @@ export async function runJob(d: D, job: SchedulerJob) {
       run(d, 'DELETE FROM rate_limit WHERE window_start<=?', t - 2 * day);
       run(d, 'DELETE FROM email_budget WHERE window_start<?', t - 2 * day);
       run(d, 'DELETE FROM bot_nonces WHERE expires_at<=?', t);
+      run(d, 'DELETE FROM ambiguous_alerts WHERE first_attempt_at<=?', t - 7 * day);
       run(d, 'DELETE FROM flags WHERE created_at<=?', t - 365 * day);
       run(d, 'DELETE FROM code_attempts WHERE window_start<=?', t - day);
       run(d, 'DELETE FROM tokens WHERE expires_at<=?', t);

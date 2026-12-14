@@ -193,7 +193,7 @@ export async function adminAction(d: D, actor: AdminIdentity, input: Action) {
             t,
             f.failed_rules_json,
           );
-          run(d, 'UPDATE product_state SET latest_verified_in_stock_at=NULL WHERE product_key=?', f.product_key);
+          run(d, 'UPDATE product_state SET latest_verified_in_stock_at=NULL,latest_finding_id=? WHERE product_key=?', id, f.product_key);
           queueAlerts(d, id, { state: state(d, f.product_key), flagged: false, alert: 'restock' });
         } else fail(400);
       }
