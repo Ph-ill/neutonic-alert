@@ -11,7 +11,9 @@ interface Finding {
 }
 const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN products p ON p.key=f.product_key
  JOIN product_state s ON s.product_key=p.key WHERE s.suppressed=0 AND s.flagged=0 AND
- ((f.decision='approved' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND s.latest_finding_id=f.id)
+ NOT EXISTS (SELECT 1 FROM findings later WHERE later.product_key=f.product_key AND later.rowid>f.rowid
+ AND (later.outcome IN ('not_in_stock','delisted') OR later.decision='overridden')) AND
+ ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0 AND s.latest_finding_id=f.id)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
 function publicText(f: Finding) {
   const { price, flavors, pack } = JSON.parse(f.evidence_json);
@@ -58,10 +60,10 @@ export function initialAlerts(d: D) {
   if (!ids.length) return;
   for (const s of rows<{ id: string }>(
     d,
-    "SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL",
+    `SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL
+     AND NOT EXISTS(SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id AND q.kind!='confirmation' AND q.status IN ('queued','sending','held'))`,
   )) {
     enqueue(d, s.id, ids, 'new_subscriber');
-    run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', t, s.id);
   }
 }
 function cap(d: D, id: string) {
@@ -85,7 +87,9 @@ export function releaseDigests(d: D) {
     if (!cap(d, id).allowed) continue;
     const ids = rows<{ finding_id: string }>(
       d,
-      'SELECT finding_id FROM digest_items WHERE subscriber_id=?',
+      `SELECT DISTINCT CASE WHEN f.decision='overridden' THEN f.id ELSE s.latest_finding_id END AS finding_id
+       FROM digest_items i JOIN findings f ON f.id=i.finding_id JOIN product_state s USING(product_key)
+       WHERE i.subscriber_id=?`,
       id,
     ).map((f) => f.finding_id);
     run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='held'", id);
@@ -116,6 +120,7 @@ interface Job {
   kind: string;
   attempts: number;
   first_attempt_at: number | null;
+  reserved_at: number | null;
   status: string;
   created_at: number;
 }
@@ -137,6 +142,7 @@ function reserve(d: D, j: Job, net: string) {
     notify(d, 'Confirmation limit', j.channel + ' confirmations deferred', 'limit:' + j.channel + next);
     return false;
   }
+  run(d, 'UPDATE alert_queue SET reserved_at=? WHERE id=?', t, j.id);
   limit(d, 'network', net, 'send', 20, day);
   limit(d, 'contact', j.contact_hmac, 'send', 3, day);
   return true;
@@ -175,13 +181,21 @@ export async function sendQueuedEmail(d: D, id: string) {
   let text: string,
     items: Finding[] = [];
   if (confirm) {
-    if (j.status !== 'pending' || (!j.attempts && !reserve(d, j, payload.net))) return;
+    const newDay = j.reserved_at !== null && Math.floor(j.reserved_at / day) !== Math.floor(t / day);
+    if (j.status !== 'pending' || ((!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
     text =
       j.channel === 'sms'
         ? 'Confirmation code: ' + payload.secret
         : 'Confirm my alerts\n' + site + '/c/' + payload.secret;
   } else {
     if (j.status !== 'confirmed') return;
+    if (
+      j.kind === 'new_subscriber' &&
+      one(d, 'SELECT 1 FROM subscribers WHERE id=? AND new_subscriber_alerted_at IS NOT NULL', sub)
+    ) {
+      run(d, 'DELETE FROM alert_queue WHERE id=?', id);
+      return;
+    }
     items = (payload as string[]).flatMap((key) =>
       rows<Finding>(
         d,

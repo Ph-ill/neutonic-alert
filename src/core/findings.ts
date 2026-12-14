@@ -122,10 +122,11 @@ export function finish(d: D, f: Finding, v: Verification, exempt = false) {
     );
   if (f.search_status && f.search_status !== 'ok') return;
   if (!exempt) layout(d, f.retailer, ok);
-  if (ok && p?.canMl && state(d, f.product_key).canMl && p.canMl !== state(d, f.product_key).canMl)
+  const previous = state(d, f.product_key);
+  if (ok && p?.canMl && previous.canMl && p.canMl !== previous.canMl)
     run(d, "UPDATE product_state SET suppression_reason='can_ml changed' WHERE product_key=?", f.product_key);
   const decision = decideProduct(
-    state(d, f.product_key),
+    previous,
     {
       ...v,
       outcome:

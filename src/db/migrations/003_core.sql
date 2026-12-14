@@ -14,3 +14,4 @@ BEGIN
   SELECT 1 FROM flags JOIN findings ON finding_id=id WHERE findings.product_key=product_state.product_key
  );
 END;
+ALTER TABLE alert_queue ADD COLUMN reserved_at INTEGER;

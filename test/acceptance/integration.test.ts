@@ -420,3 +420,14 @@ it('ignores spoofed forwarding headers from a direct peer', async () => {
   for (let i = 0; i < 6; i++)
     expect((await signup('a@example.test', '192.0.2.' + i)).statusCode).toBe(i === 5 ? 429 : 202);
 });
+it('does not send a queued or initial alert after a newer gone report', async () => {
+  const { subscribe, make, flush, job, count, d } = setup();
+  await subscribe();
+  await make().submit();
+  const gone = make(sample(amazon, { outcome: 'not_in_stock' }));
+  await acceptReport(d, gone.report);
+  await flush();
+  await job('new_subscriber_alerts');
+  await flush();
+  expect(count('alert_deliveries')).toBe(0);
+});
