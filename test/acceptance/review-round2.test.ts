@@ -211,6 +211,7 @@ it('marks a Telegram row left in sending before any request as sent-unknown', as
   const { startScheduler } = await import('../../src/core/scheduler.js');
   await startScheduler(h.d).stop();
   expect(h.count('admin_jobs', "kind='telegram' AND status='sent-unknown'")).toBe(1);
+  expect(one<{ failed_at: number | null }>(h.d, "SELECT failed_at FROM admin_jobs WHERE kind='telegram'")!.failed_at).not.toBeNull();
   expect(calls).toBe(0);
 });
 
