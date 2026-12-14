@@ -75,7 +75,10 @@ export function review(d: D) {
     overrides: rows(d, 'SELECT * FROM overrides WHERE created_at>=?', now(d) - day),
     failures: rows(
       d,
-      `SELECT id,kind FROM admin_jobs WHERE status IN ('failed','sent-unknown') UNION ALL SELECT id,kind FROM alert_queue WHERE status='failed'`,
+      `SELECT id,kind FROM admin_jobs WHERE status IN ('failed','sent-unknown') AND failed_at>=?
+       UNION ALL SELECT id,kind FROM alert_queue WHERE status='failed' AND failed_at>=?`,
+      now(d) - day,
+      now(d) - day,
     ),
   };
 }

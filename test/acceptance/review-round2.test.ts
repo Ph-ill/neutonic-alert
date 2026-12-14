@@ -246,6 +246,30 @@ it('merges a later change into an unattempted new-subscriber alert', async () =>
   expect(h.count('alert_deliveries')).toBe(1);
 });
 
+it('lists only the last day of failures in the daily digest', async () => {
+  const h = setup();
+  await h.subscribe();
+  const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
+  const t = +h.d.now();
+  const insertJob = h.d.db.prepare(
+    `INSERT INTO admin_jobs(id,kind,payload_json,status,created_at,due_at,failed_at) VALUES (?,?,?,?,?,?,?)`,
+  );
+  insertJob.run('old-job', 'telegram', '{"text":"old"}', 'failed', t - day - 1, t - day - 1, t - day - 1);
+  insertJob.run('edge-job', 'telegram', '{"text":"edge"}', 'sent-unknown', t - day, t - day, t - day);
+  insertJob.run('new-job', 'telegram', '{"text":"new"}', 'failed', t, t, t);
+  const insertAlert = h.d.db.prepare(
+    `INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at,payload_ciphertext,dedupe_key,status,failed_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+  );
+  insertAlert.run('old-alert', sub, 'alert', t - day - 1, t - day - 1, Buffer.from('x'), 'old-alert', 'failed', t - day - 1);
+  insertAlert.run('new-alert', sub, 'alert', t, t, Buffer.from('y'), 'new-alert', 'failed', t);
+  await h.job('daily_digest');
+  const payload = one<{ payload_json: string }>(h.d, "SELECT payload_json FROM admin_jobs WHERE kind='Daily review'")!;
+  const review = JSON.parse(JSON.parse(payload.payload_json).text) as { failures: { id: string }[] };
+  const failures = review.failures.map((f) => f.id).sort();
+  expect(failures).toEqual(['edge-job', 'new-alert', 'new-job']);
+});
+
 it('retries a definitive Telegram rejection and then stops', async () => {
   const h = setup();
   await h.subscribe();
