@@ -2,10 +2,10 @@
 PRAGMA defer_foreign_keys = ON;
 CREATE TEMP TABLE yahoo_keys AS
  SELECT key AS old_key,
- 'shopping.yahoo.co.jp:' || substr(canonical_url,
- instr(canonical_url, 'store.shopping.yahoo.co.jp/') + length('store.shopping.yahoo.co.jp/'),
- instr(canonical_url, '.html') - instr(canonical_url, 'store.shopping.yahoo.co.jp/') - length('store.shopping.yahoo.co.jp/')) AS new_key
- FROM products WHERE retailer='shopping.yahoo.co.jp' AND instr(product_id, '/')=0;
+ 'shopping.yahoo.co.jp:' || substr(path,1,instr(path,'/')-1) || '/' || product_id AS new_key
+ FROM (SELECT *, substr(canonical_url,
+   instr(lower(canonical_url), 'store.shopping.yahoo.co.jp/') + length('store.shopping.yahoo.co.jp/')) AS path
+   FROM products WHERE retailer='shopping.yahoo.co.jp' AND instr(product_id, '/')=0);
 UPDATE products SET key=(SELECT new_key FROM yahoo_keys WHERE old_key=key),
  product_id=substr((SELECT new_key FROM yahoo_keys WHERE old_key=key),length('shopping.yahoo.co.jp:')+1)
  WHERE key IN (SELECT old_key FROM yahoo_keys);

@@ -7,10 +7,12 @@ afterEach(() => { db.close(); });
 const subscriber = () => db.prepare(`INSERT INTO subscribers (id,channel,contact_ciphertext,contact_hmac,unsubscribe_ciphertext,unsubscribe_hmac,created_at) VALUES ('s','email',?,?,?, ?,0)`).run(Buffer.from('cipher'), 'a'.repeat(64), Buffer.from('cipher'), 'b'.repeat(64));
 describe('req 25 schema', () => {
   it('migrates every implied storage domain once, transactionally and idempotently', () => {
+    const applied = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrate(db);
-    expect(db.prepare('SELECT * FROM schema_migrations').all()).toHaveLength(3);
+    expect(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all()).toEqual(applied);
+    expect(applied).toHaveLength(6);
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => (row as { name: string }).name);
-    expect(names).toEqual(expect.arrayContaining(['signup_requests','subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','digest_items','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
+    expect(names).toEqual(expect.arrayContaining(['email_budget','signup_requests','subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','digest_items','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
   });
   it('stores contact and unsubscribe ciphertext as blobs; HMAC lookups unique; no plaintext contact column', () => {
     subscriber(); expect(() => subscriber()).toThrow();

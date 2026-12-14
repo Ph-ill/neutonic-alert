@@ -4,6 +4,7 @@ export interface Config {
   dataKey: Buffer; lookupKey: Buffer; botBearerToken: string; botHmacSecret: Buffer;
   turnstileSecretKey: string; resendApiKey: string; resendSuppressionReadToken: string;
   telegramBotToken: string; telegramChatId: string; accessAudience: string; accessTeamDomain: string;
+  resendDailyLimit: number;
   smsEnabled: boolean; twilio?: { accountSid: string; authToken: string; from: string };
   databasePath: string; snapshotDirectory: string;
 }
@@ -40,11 +41,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (cloudflaredIp && !isIP(cloudflaredIp)) throw new Error('Malformed CLOUDFLARED_IP');
   const adminEmail = required('ADMIN_EMAIL').toLowerCase();
   if (!/^[^ @]+@[^ @]+[.][^ @]+$/.test(adminEmail)) throw new Error('Malformed ADMIN_EMAIL');
+  const resendDailyLimit = Number(env.RESEND_DAILY_LIMIT ?? 100);
+  if (!Number.isSafeInteger(resendDailyLimit) || resendDailyLimit < 1) throw new Error('Malformed RESEND_DAILY_LIMIT');
   const config: Config = {
     cloudflaredIp, adminEmail, postalAddress: env.POSTAL_ADDRESS?.trim() ?? '',
     dataKey: key('DATA_KEY'), lookupKey: key('LOOKUP_KEY'), botBearerToken: secret('BOT_BEARER_TOKEN'),
     botHmacSecret: key('BOT_HMAC_SECRET'), turnstileSecretKey: secret('TURNSTILE_SECRET_KEY'),
-    resendApiKey, resendSuppressionReadToken, telegramBotToken, telegramChatId,
+    resendDailyLimit, resendApiKey, resendSuppressionReadToken, telegramBotToken, telegramChatId,
     accessAudience: required('ACCESS_AUDIENCE'), accessTeamDomain, smsEnabled,
     databasePath: env.DATABASE_PATH ?? '/data/neutonic.db', snapshotDirectory: env.SNAPSHOT_DIRECTORY ?? '/data/snapshots'
   };

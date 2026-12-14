@@ -66,7 +66,7 @@ Before launch Boglim records the 28 GB disk budget, takes a pre-deploy backup, c
 
 ## Handoff notes
 
-- The provider decision is settled: Resend replaces superseded Cloudflare email prose, including suppression sync. The requirement 24 global confirmation limit remains 200/day in the contract, while Resend's chosen free tier allows 100 total/day; run B needs a provider-budget queue across all email types without changing the settled product requirement.
+- The provider decision is settled: Resend replaces superseded Cloudflare email prose, including suppression sync. All email classes share a persistent UTC daily budget (`RESEND_DAILY_LIMIT`, default 100). Capacity defers queued jobs until midnight without counting a failed attempt; retries of an idempotency key reuse their reservation in that window. The 80/day confirmation product cap is separate.
 - Storage sizes use 2 MiB per upload and 12 GiB hard cap (80% = 9.6 GiB). The plan writes MB/GB without declaring binary/decimal units; this scaffold records the binary-unit assumption for run B.
 - Supplied curl captures are source fixtures, not the required rendered dry-run matrix. Both Yahoo title/offer parsers must verify these unrelated products structurally; the Neutonic brand gate still rejects them. Rakuten rendered price and Amazon Japan in-stock price selectors remain unconfirmed.
 - Run B should replace TODO signatures if needed while preserving the report snake_case wire contract, streamed snapshot limits, fixed-work signup response, bot isolation and all test expectations. No retailer-fetching client, UI or SMS delivery implementation is included.

@@ -1,3 +1,4 @@
+import { reserveEmail } from './email-budget.js';
 import { randomUUID } from 'node:crypto';
 import type { CoreDependencies as D, Decision } from './contracts.js';
 import { day, hmac, limit, notify, now, one, open, retry, rows, run, seal, site } from './shared.js';
@@ -31,7 +32,9 @@ function publicText(f: Finding) {
     f.canonical_url,
     flavors.join(', ') || 'Flavor not listed',
     price + ' JPY',
-    pack && packUnit ? pack + ' ' + ({ 缶: 'cans', 本: 'bottles', 個: 'items', パック: 'packs' }[packUnit as string] ?? packUnit) : 'Pack size not listed',
+    pack && packUnit
+      ? pack + ' ' + ({ 缶: 'cans', 本: 'bottles', 個: 'items', パック: 'packs' }[packUnit as string] ?? packUnit)
+      : 'Pack size not listed',
   ].join('\n');
 }
 function enqueue(d: D, subscriber: string, ids: string[], kind: string) {
@@ -239,6 +242,7 @@ export async function sendQueuedEmail(d: D, id: string) {
       : '\nReply unsubscribe is unsupported.\n' +
         d.config.postalAddress +
         '\nUnofficial fan alert page, not affiliated with Neutonic');
+  if (j.channel === 'email' && !reserveEmail(d, 'alert_queue', id)) return;
   if (j.message_ciphertext) {
     const frozen = JSON.parse(open(d, j.message_ciphertext)) as { text: string; items: Finding[] };
     text = frozen.text;

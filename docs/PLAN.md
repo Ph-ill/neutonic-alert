@@ -56,7 +56,7 @@ Check tags: U unit, I integration, L load, S schema/snapshot, UI screenshot, O o
 
 | Endpoint / action | Per IP | Per /24 (IPv4) or /48 (IPv6) | Per contact | Global |
 |---|---|---|---|---|
-| `POST /api/signup` | 5/h | 20 confirmation sends/day | 3 confirmation sends/day | 200 confirmation emails/day; 50 SMS/day |
+| `POST /api/signup` | 5/h | 20 confirmation sends/day | 3 confirmation sends/day | 80 confirmation emails/day; 50 SMS/day |
 | `POST /api/confirm-code` | 20/h | – | 5/h | – |
 | `POST /c/<token>` | 30/h | – | – | – |
 | `GET/POST /u/<token>` | 30/h | – | – | – |
@@ -117,6 +117,8 @@ Check tags: U unit, I integration, L load, S schema/snapshot, UI screenshot, O o
 ## Data flow
 - **Daily 09:00 JST:** status → search + known products → report → snapshots → content check → diff → queue.
 - **Scheduler** (site container; Codex builds, Devvo owns): 10-min new-subscriber alerts and snapshot timeouts; daily suppression sync and digest; hourly stale, expiry, disk, retention.
+
+All email classes share a persistent provider budget of 100/day by default (`RESEND_DAILY_LIMIT`), resetting at UTC midnight. Capacity defers delivery until the next window without counting a failed attempt. The 80/day confirmation cap is a separate product limit.
 
 ## Providers and decisions
 **Phill decided (13 Dec 2026, 10:08 PM CT):** repo `Ph-ill/neutonic-alert`, **public**; email via **Resend free tier** (100/day, 3,000/month) instead of Cloudflare, so no Workers Paid; **email only at launch** (`SMS_ENABLED` off); UI style = mockup 1 (clay candy shop). Resend SPF/DKIM records and bounce/suppression handling replace the Cloudflare equivalents below; if subscribers exceed ~90 per alert day, revisit (batch across days or upgrade) with Phill's OK.

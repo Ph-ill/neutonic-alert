@@ -1,3 +1,4 @@
+import { reserveEmail } from './email-budget.js';
 import type { CoreDependencies as D, SchedulerJob } from './contracts.js';
 import { day, hmac, hour, notify, now, one, retry, rows, run } from './shared.js';
 import { initialAlerts, releaseDigests, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
@@ -104,6 +105,7 @@ async function adminMail(d: D) {
       retry(d, 'admin_jobs', j.id);
       continue;
     }
+    if (!reserveEmail(d, 'admin_jobs', j.id)) continue;
     run(
       d,
       "UPDATE admin_jobs SET status='sending',attempts=attempts+1,first_attempt_at=coalesce(first_attempt_at,?) WHERE id=?",
@@ -173,6 +175,7 @@ export async function runJob(d: D, job: SchedulerJob) {
       break;
     case 'retention':
       run(d, 'DELETE FROM rate_limit WHERE window_start<=?', t - 2 * day);
+      run(d, 'DELETE FROM email_budget WHERE window_start<?', t - 2 * day);
       run(d, 'DELETE FROM bot_nonces WHERE expires_at<=?', t);
       run(d, 'DELETE FROM flags WHERE created_at<=?', t - 365 * day);
       run(d, 'DELETE FROM code_attempts WHERE window_start<=?', t - day);

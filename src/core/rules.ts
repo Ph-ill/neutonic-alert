@@ -107,18 +107,14 @@ export function verifyContent(input: SnapshotInput): Verification {
         errors.push('price evidence');
     }
     const own = (s: string) => has(p.title, s) || has(p.detailBlock, s);
-    if (
-      q.pack_count &&
-      own(q.evidence_pack) &&
-      new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(q.evidence_pack)) &&
-      [p.title, p.detailBlock ?? ''].some((block) =>
-        new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)').test(norm(block)),
-      )
-    )
-      {
-        p.packCount = q.pack_count;
-        p.packUnit = norm(q.evidence_pack).match(new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)'))![1];
-      }
+    const pack = q.pack_count
+      ? norm(q.evidence_pack).match(new RegExp('(?:^|\\D)' + q.pack_count + '\\s*(缶|本|個|パック)'))
+      : null;
+    if (pack && own(q.evidence_pack) && [p.title, p.detailBlock ?? ''].some(block =>
+      new RegExp('(?:^|\\D)' + q.pack_count + '\\s*' + pack[1]).test(norm(block)))) {
+      p.packCount = q.pack_count;
+      p.packUnit = pack[1] ?? null;
+    }
     if (own(q.evidence_flavors)) p.flavors = q.flavors.filter((f) => has(q.evidence_flavors, f));
     p.canMl = q.can_ml;
     v.verified = !errors.length;
