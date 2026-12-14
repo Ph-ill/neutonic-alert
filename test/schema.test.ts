@@ -15,7 +15,7 @@ describe('req 25 schema', () => {
     expect(namesOf('alert_queue')).toContain('message_ciphertext');
     expect(namesOf('admin_jobs')).toContain('message_text');
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => (row as { name: string }).name);
-    expect(names).toEqual(expect.arrayContaining(['email_budget','signup_requests','subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','digest_items','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
+    expect(names).toEqual(expect.arrayContaining(['email_budget','signup_requests','subscribers','tombstones','tokens','code_attempts','rate_limit','runs','reports','retailer_runs','retailer_state','products','known_products','product_state','findings','snapshots','alert_queue','pending_products','alert_deliveries','flags','overrides','snapshot_views','admin_jobs','scheduler_state','bot_nonces','audit']));
   });
   it('stores contact and unsubscribe ciphertext as blobs; HMAC lookups unique; no plaintext contact column', () => {
     subscriber(); expect(() => subscriber()).toThrow();
@@ -24,18 +24,27 @@ describe('req 25 schema', () => {
     expect(() => db.prepare("UPDATE subscribers SET contact_ciphertext='plaintext'").run()).toThrow();
     expect(() => db.prepare("UPDATE subscribers SET contact_hmac='short'").run()).toThrow();
   });
-  it('req 14 deleting a subscriber atomically cascades queues, digests, flags and delivery records; tombstone persists', () => {
+  it('allows only one queued or sending email per subscriber', () => {
+    subscriber();
+    const insert = db.prepare("INSERT INTO alert_queue (id,subscriber_id,kind,status,created_at,due_at) VALUES (?,'s',?,?,0,0)");
+    insert.run('a', 'alert', 'sending');
+    expect(() => insert.run('b', 'digest', 'queued')).toThrow(/UNIQUE/);
+    db.prepare("UPDATE alert_queue SET status='sent'").run();
+    insert.run('b', 'digest', 'queued');
+    expect(() => insert.run('c', 'new_subscriber', 'queued')).toThrow(/UNIQUE/);
+  });
+  it('req 14 deleting a subscriber atomically cascades queues, pending products, flags and delivery records; tombstone persists', () => {
     subscriber();
     db.prepare("INSERT INTO runs (id,checked_at,received_at) VALUES ('r',0,0)").run();
     db.prepare("INSERT INTO products VALUES ('p','amazon.co.jp','ASIN','https://amazon.co.jp/dp/ASIN',250,0)").run();
     db.prepare("INSERT INTO findings (id,run_id,product_key,outcome,requested_url,final_url,http_status,captured_at,page_json,snapshot_deadline,expires_at) VALUES ('f','r','p','error','url','url',200,0,'{}',0,0)").run();
     db.prepare("INSERT INTO tokens VALUES (?, 's','confirm',0,NULL,NULL,NULL)").run('c'.repeat(64));
     db.prepare("INSERT INTO flags VALUES ('s','f',0)").run();
-    db.prepare("INSERT INTO digest_items VALUES ('s','f',0)").run();
+    db.prepare("INSERT INTO pending_products VALUES ('s','p','f',0)").run();
     db.prepare("INSERT INTO alert_deliveries (id,subscriber_id,finding_id,sent_at,kind) VALUES ('d','s','f',0,'alert')").run();
-    db.prepare("INSERT INTO alert_queue (id,subscriber_id,kind,created_at,due_at,payload_ciphertext,dedupe_key) VALUES ('q','s','confirmation',0,0,?,'unique')").run(Buffer.from('cipher'));
+    db.prepare("INSERT INTO alert_queue (id,subscriber_id,kind,created_at,due_at,payload_ciphertext) VALUES ('q','s','confirmation',0,0,?)").run(Buffer.from('cipher'));
     db.transaction(() => { db.prepare('INSERT INTO tombstones VALUES (?,0)').run('a'.repeat(64)); db.prepare("DELETE FROM subscribers WHERE id='s'").run(); })();
-    for (const table of ['tokens','flags','digest_items','alert_deliveries','alert_queue']) expect(db.prepare(`SELECT * FROM ${table}`).all()).toHaveLength(0);
+    for (const table of ['tokens','flags','pending_products','alert_deliveries','alert_queue']) expect(db.prepare(`SELECT * FROM ${table}`).all()).toHaveLength(0);
     expect(db.prepare('SELECT * FROM tombstones').all()).toHaveLength(1);
   });
   it('req 3 wrong-code counters survive subscriber deletion and enforce five-attempt ceiling', () => {

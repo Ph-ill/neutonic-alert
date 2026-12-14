@@ -6,6 +6,7 @@ import { day, hmac, limit, notify, now, one, open, retry, rows, run, seal, site 
 
 interface Finding {
   id: string;
+  product_key: string;
   retailer: string;
   canonical_url: string;
   decision: string;
@@ -17,8 +18,6 @@ const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN pro
  AND (later.outcome IN ('not_in_stock','delisted') OR later.decision='overridden')) AND
  ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
-// Unattempted intents for one subscriber share a queue row. An attempted job keeps
-// its idempotency key and frozen body; later evidence is a separate alert.
 function evidence(d: D, id: string) {
   const intent = one<Finding>(d, eligible + ' AND f.id=?', id);
   if (!intent || intent.decision === 'overridden') return intent;
@@ -38,69 +37,6 @@ function publicText(f: Finding) {
       : 'Pack size not listed',
   ].join('\n');
 }
-function coalesceAlert(d: D, subscriber: string, findingId: string, product: string) {
-  const pending = rows<{ id: string }>(
-    d,
-    `SELECT q.id FROM alert_queue q JOIN findings f ON f.id=q.finding_id
-     WHERE q.subscriber_id=? AND q.kind='alert' AND q.status IN ('queued','held')
-       AND q.attempts=0 AND q.message_ciphertext IS NULL AND f.product_key=? ORDER BY q.created_at`,
-    subscriber,
-    product,
-  );
-  if (!pending.length) return false;
-  const keep = pending[0]!;
-  for (const extra of pending.slice(1)) run(d, 'DELETE FROM alert_queue WHERE id=?', extra.id);
-  run(
-    d,
-    'UPDATE alert_queue SET finding_id=?,payload_ciphertext=?,dedupe_key=? WHERE id=?',
-    findingId,
-    seal(d, JSON.stringify([findingId])),
-    subscriber + ':' + findingId,
-    keep.id,
-  );
-  return true;
-}
-// An open digest or new-subscriber send absorbs the change: replace that product's id, or append it.
-function coalesceBundle(d: D, subscriber: string, findingId: string, product: string) {
-  const pending = rows<{ id: string; payload_ciphertext: Buffer }>(
-    d,
-    `SELECT id,payload_ciphertext FROM alert_queue WHERE subscriber_id=? AND kind IN ('digest','new_subscriber')
-     AND status='queued' AND attempts=0 AND message_ciphertext IS NULL ORDER BY created_at`,
-    subscriber,
-  );
-  if (!pending.length) return false;
-  for (const row of pending) {
-    const current = JSON.parse(open(d, row.payload_ciphertext)) as string[];
-    let replaced = false;
-    const ids = current.map((existing) => {
-      const key = one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', existing)?.product_key;
-      if (key !== product) return existing;
-      replaced = true;
-      return findingId;
-    });
-    if (!replaced) ids.push(findingId);
-    const unique = [...new Set(ids)];
-    const dedupe = [subscriber, ...unique].join(':');
-    run(
-      d,
-      `DELETE FROM alert_queue WHERE id IN (
-         SELECT q.id FROM alert_queue q JOIN findings f ON f.id=q.finding_id
-         WHERE q.subscriber_id=? AND q.kind='alert' AND q.attempts=0 AND q.message_ciphertext IS NULL
-           AND q.status IN ('queued','held') AND f.product_key=?)`,
-      subscriber,
-      product,
-    );
-    run(
-      d,
-      'UPDATE alert_queue SET finding_id=?,payload_ciphertext=?,dedupe_key=? WHERE id=?',
-      unique[0]!,
-      seal(d, JSON.stringify(unique)),
-      dedupe,
-      row.id,
-    );
-  }
-  return true;
-}
 function coalesceTelegram(d: D, findingId: string, product: string) {
   const pending = rows<{ id: string }>(
     d,
@@ -115,48 +51,49 @@ function coalesceTelegram(d: D, findingId: string, product: string) {
   run(d, 'UPDATE admin_jobs SET payload_json=? WHERE id=?', JSON.stringify({ text: findingId }), keep.id);
   return true;
 }
-function enqueue(d: D, subscriber: string, ids: string[], kind: string) {
+// A queue row schedules work. Offers can only change the pending set, even during a send.
+function schedulePending(d: D, sub: string, kind: 'alert' | 'new_subscriber' = 'alert') {
   const t = now(d);
-  run(
-    d,
-    `INSERT OR IGNORE INTO alert_queue(id,subscriber_id,finding_id,kind,created_at,due_at,payload_ciphertext,dedupe_key)
- VALUES (?,?,?,?,?,?,?,?)`,
-    randomUUID(),
-    subscriber,
-    ids[0],
-    kind,
-    t,
-    t,
-    seal(d, JSON.stringify(ids)),
-    [subscriber, ...ids].join(':'),
-  );
+  run(d, `INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at)
+    SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM pending_products WHERE subscriber_id=?)
+    ON CONFLICT(subscriber_id) WHERE status IN ('queued','sending') DO NOTHING`,
+    randomUUID(), sub, kind, t, t, sub);
+}
+function offer(d: D, sub: string, product: string, id: string, catalogOnly: boolean) {
+  // Catalog refreshes must never impose the 48-hour cutoff on an actual change.
+  run(d, `INSERT INTO pending_products VALUES (?,?,?,?)
+    ON CONFLICT(subscriber_id,product_key) DO UPDATE SET
+      finding_id=excluded.finding_id, catalog_only=min(catalog_only,excluded.catalog_only)
+    WHERE (SELECT rowid FROM findings WHERE id=excluded.finding_id) >=
+          (SELECT rowid FROM findings WHERE id=pending_products.finding_id)`,
+    sub, product, id, +catalogOnly);
 }
 export function queueAlerts(d: D, id: string, decision: Decision) {
   if (!decision.alert || decision.flagged || decision.state.suppressed) return;
-  const product = one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', id)?.product_key;
+  const product = decision.state.key;
   for (const s of rows<{ id: string }>(d, "SELECT id FROM subscribers WHERE status='confirmed'")) {
-    d.db.transaction(() => {
-      if (product && coalesceBundle(d, s.id, id, product)) return;
-      if (!product || !coalesceAlert(d, s.id, id, product)) enqueue(d, s.id, [id], 'alert');
-    })();
+    offer(d, s.id, product, id, false);
+    schedulePending(d, s.id);
   }
-  if (!product || !coalesceTelegram(d, id, product)) notify(d, 'telegram', id, 'telegram:' + id);
+  if (!coalesceTelegram(d, id, product)) notify(d, 'telegram', id, 'telegram:' + id);
 }
-export function initialAlerts(d: D) {
-  const t = now(d);
-  const ids = rows<Finding>(
+function catalog(d: D) {
+  return rows<Finding>(
     d,
     eligible +
       " AND s.latest_finding_id=f.id AND f.decision='approved' AND s.latest_verified_in_stock_at>=? AND NOT EXISTS (SELECT 1 FROM flags WHERE finding_id=f.id)",
-    t - 2 * day,
-  ).map((f) => f.id);
-  if (!ids.length) return;
+    now(d) - 2 * day,
+  );
+}
+export function initialAlerts(d: D) {
+  const items = catalog(d);
+  if (!items.length) return;
   for (const s of rows<{ id: string }>(
     d,
-    `SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL
-     AND NOT EXISTS(SELECT 1 FROM alert_queue q WHERE q.subscriber_id=subscribers.id AND q.kind!='confirmation' AND q.status IN ('queued','sending','held'))`,
+    `SELECT id FROM subscribers WHERE status='confirmed' AND new_subscriber_alerted_at IS NULL`,
   )) {
-    enqueue(d, s.id, ids, 'new_subscriber');
+    for (const f of items) offer(d, s.id, f.product_key, f.id, true);
+    schedulePending(d, s.id, 'new_subscriber');
   }
 }
 function cap(d: D, id: string) {
@@ -171,51 +108,6 @@ function cap(d: D, id: string) {
 }
 export async function weeklyCap(d: D, id: string) {
   return cap(d, id);
-}
-function unionFinding(d: D, ids: string[], findingId: string) {
-  const incoming = one<{ product_key: string; rowid: number }>(
-    d,
-    'SELECT product_key,rowid FROM findings WHERE id=?',
-    findingId,
-  );
-  if (!incoming) return;
-  const index = ids.findIndex(
-    (existing) =>
-      one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', existing)?.product_key ===
-      incoming.product_key,
-  );
-  if (index < 0) {
-    ids.push(findingId);
-    return;
-  }
-  const current = one<{ rowid: number }>(d, 'SELECT rowid FROM findings WHERE id=?', ids[index]);
-  if (current && current.rowid < incoming.rowid) ids[index] = findingId;
-}
-export function releaseDigests(d: D) {
-  for (const { subscriber_id: id } of rows<{ subscriber_id: string }>(
-    d,
-    'SELECT DISTINCT subscriber_id FROM digest_items',
-  )) {
-    if (!cap(d, id).allowed) continue;
-    const ids = rows<{ finding_id: string }>(
-      d,
-      `SELECT DISTINCT CASE WHEN f.decision='overridden' THEN f.id ELSE s.latest_finding_id END AS finding_id
-       FROM digest_items i JOIN findings f ON f.id=i.finding_id JOIN product_state s USING(product_key)
-       WHERE i.subscriber_id=?`,
-      id,
-    ).map((f) => f.finding_id);
-    for (const row of rows<{ payload_ciphertext: Buffer }>(
-      d,
-      `SELECT payload_ciphertext FROM alert_queue WHERE subscriber_id=? AND status='held'
-       AND kind IN ('digest','new_subscriber')`,
-      id,
-    )) {
-      for (const findingId of JSON.parse(open(d, row.payload_ciphertext)) as string[]) unionFinding(d, ids, findingId);
-    }
-    run(d, "DELETE FROM alert_queue WHERE subscriber_id=? AND status='held'", id);
-    enqueue(d, id, ids, 'digest');
-    run(d, 'DELETE FROM digest_items WHERE subscriber_id=?', id);
-  }
 }
 export async function sendQueuedTelegram(d: D, job: string) {
   if (!run(d, "UPDATE admin_jobs SET status='sending' WHERE id=? AND status='queued'", job)) return;
@@ -257,14 +149,15 @@ interface Job {
   contact_hmac: string;
   contact_ciphertext: Buffer;
   unsubscribe_ciphertext: Buffer;
-  payload_ciphertext: Buffer;
+  payload_ciphertext: Buffer | null;
+  new_subscriber_alerted_at: number | null;
   message_ciphertext: Buffer | null;
   channel: string;
   kind: string;
   attempts: number;
   first_attempt_at: number | null;
   reserved_at: number | null;
-  status: string;
+  subscriber_status: string;
   created_at: number;
 }
 function reserve(d: D, j: Job, net: string) {
@@ -303,89 +196,102 @@ async function sms(d: D, to: string, body: string) {
   if (!res.ok) throw Error('SMS failed');
   return ((await res.json()) as { sid: string }).sid;
 }
-export async function sendQueuedEmail(d: D, id: string) {
+interface Message {
+  text: string;
+  items: Pick<Finding, 'id' | 'product_key' | 'decision'>[];
+}
+function composeProducts(d: D, j: Job) {
+  const sub = j.subscriber_id;
+  // A live change may beat the ten-minute catalog scan to the first send.
+  const fresh = new Set<string>();
+  if (j.new_subscriber_alerted_at === null) {
+    for (const f of catalog(d)) {
+      offer(d, sub, f.product_key, f.id, true);
+      fresh.add(f.id);
+    }
+  }
+  const items: Finding[] = [];
+  for (const p of rows<{ finding_id: string; catalog_only: number }>(
+    d, 'SELECT finding_id,catalog_only FROM pending_products WHERE subscriber_id=? ORDER BY product_key', sub,
+  )) {
+    const f = evidence(d, p.finding_id);
+    if (f && (!p.catalog_only || fresh.has(f.id))) items.push(f);
+  }
+  return items;
+}
+function prepare(d: D, id: string) {
   const t = now(d);
   const j = one<Job>(
     d,
-    `SELECT q.*,s.contact_ciphertext,s.contact_hmac,s.unsubscribe_ciphertext,s.channel,s.status FROM alert_queue q JOIN subscribers s ON q.subscriber_id=s.id WHERE q.id=? AND q.status='queued' AND q.due_at<=?`,
-    id,
-    t,
+    `SELECT q.*,s.contact_ciphertext,s.contact_hmac,s.unsubscribe_ciphertext,s.channel,s.status AS subscriber_status,s.new_subscriber_alerted_at
+     FROM alert_queue q JOIN subscribers s ON q.subscriber_id=s.id WHERE q.id=? AND q.status='queued' AND q.due_at<=?`,
+    id, t,
   );
   if (!j) return;
-  const confirm = j.kind === 'confirmation',
-    sub = j.subscriber_id;
+  const confirm = j.kind === 'confirmation', sub = j.subscriber_id;
   if (j.first_attempt_at !== null && t - j.first_attempt_at >= day) {
     retry(d, 'alert_queue', id);
+    if (!confirm) schedulePending(d, sub);
     return;
   }
-  const payload = JSON.parse(open(d, j.payload_ciphertext));
-  const url = site + '/u/' + open(d, j.unsubscribe_ciphertext),
-    to = open(d, j.contact_ciphertext);
-  let text: string,
-    items: Finding[] = [];
+  const payload = confirm ? JSON.parse(open(d, j.payload_ciphertext!)) : null;
   if (confirm) {
     const newDay = j.reserved_at !== null && Math.floor(j.reserved_at / day) !== Math.floor(t / day);
-    // An email retry is still inside the provider idempotency window, so it does not take another daily slot.
     const emailReplay = j.channel === 'email' && j.attempts > 0;
-    if (j.status !== 'pending' || (!emailReplay && (!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
-    text =
-      j.channel === 'sms'
-        ? 'Confirmation code: ' + payload.secret
-        : 'Confirm my alerts\n' + site + '/c/' + payload.secret;
+    if (j.subscriber_status !== 'pending' || (!emailReplay && (!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
   } else {
-    if (j.status !== 'confirmed') return;
-    if (
-      j.kind === 'new_subscriber' &&
-      one(d, 'SELECT 1 FROM subscribers WHERE id=? AND new_subscriber_alerted_at IS NOT NULL', sub)
-    ) {
-      run(d, 'DELETE FROM alert_queue WHERE id=?', id);
+    if (j.subscriber_status !== 'confirmed') return;
+    const window = cap(d, sub);
+    if (!window.allowed) {
+      const due = j.first_attempt_at === null ? +window.nextAllowedAt : Math.min(+window.nextAllowedAt, j.first_attempt_at + day);
+      run(d, `UPDATE alert_queue SET due_at=?,kind=CASE WHEN message_ciphertext IS NULL THEN 'digest' ELSE kind END
+        WHERE id=?`, due, id);
       return;
     }
-    items = (payload as string[]).flatMap((key) => {
-      const f = evidence(d, key);
-      if (!f) return [];
-      if (j.kind === 'new_subscriber' && !one(d, `SELECT 1 FROM product_state
-        WHERE latest_finding_id=? AND latest_verified_in_stock_at>=?`, f.id, t - 2 * day)) return [];
-      return [f];
-    });
-    if (!items.length) {
-      run(d, 'DELETE FROM alert_queue WHERE id=?', id);
-      return;
-    }
-    if (!cap(d, sub).allowed) {
-      for (const f of items) run(d, 'INSERT OR IGNORE INTO digest_items VALUES (?,?,?)', sub, f.id, t);
-      run(d, "UPDATE alert_queue SET status='held' WHERE id=?", id);
-      return;
-    }
-    text = items
-      .map(
-        (f) =>
-          publicText(f) + '\nReport wrong alert: ' + site + '/f/' + open(d, j.unsubscribe_ciphertext) + '/' + f.id,
-      )
-      .join('\n\n');
   }
-  text +=
-    '\nUnsubscribe: ' +
-    url +
-    (j.channel === 'sms'
-      ? '\nReply STOP'
-      : '\nReply unsubscribe is unsupported.\n' +
-        d.config.postalAddress +
-        '\nUnofficial fan alert page, not affiliated with Neutonic');
+  const token = open(d, j.unsubscribe_ciphertext), url = site + '/u/' + token;
+  const to = open(d, j.contact_ciphertext);
+  const items = confirm || j.message_ciphertext ? [] : composeProducts(d, j);
+  if (!confirm && !j.message_ciphertext && !items.length) {
+    run(d, 'DELETE FROM pending_products WHERE subscriber_id=?', sub);
+    run(d, 'DELETE FROM alert_queue WHERE id=?', id);
+    return;
+  }
   if (j.channel === 'email' && !reserveEmail(d, 'alert_queue', id)) return;
+
+  let message: Message;
   if (j.message_ciphertext) {
-    const frozen = JSON.parse(open(d, j.message_ciphertext)) as { text: string; items: Finding[] };
-    text = frozen.text;
-    items = frozen.items;
+    message = JSON.parse(open(d, j.message_ciphertext));
   } else {
-    run(d, 'UPDATE alert_queue SET message_ciphertext=? WHERE id=?', seal(d, JSON.stringify({ text, items })), id);
+    const body = confirm
+      ? (j.channel === 'sms' ? 'Confirmation code: ' + payload.secret : 'Confirm my alerts\n' + site + '/c/' + payload.secret)
+      : items.map(f => publicText(f) + '\nReport wrong alert: ' + site + '/f/' + token + '/' + f.id).join('\n\n');
+    const text = body + '\nUnsubscribe: ' + url + (j.channel === 'sms'
+      ? '\nReply STOP'
+      : '\nReply unsubscribe is unsupported.\n' + d.config.postalAddress +
+        '\nUnofficial fan alert page, not affiliated with Neutonic');
+    message = { text, items: items.map(({ id, product_key, decision }) => ({ id, product_key, decision })) };
+    if (j.kind === 'alert' && message.items.length > 1) j.kind = 'digest';
+    run(d, 'UPDATE alert_queue SET kind=?,message_ciphertext=? WHERE id=?', j.kind, seal(d, JSON.stringify(message)), id);
+    if (!confirm) {
+      // The snapshot covers the entire eligible set. Drop invalid entries and
+      // consume the catalog here so a scan cannot re-offer it during a replay.
+      run(d, 'DELETE FROM pending_products WHERE subscriber_id=?', sub);
+      if (j.new_subscriber_alerted_at === null)
+        run(d, 'UPDATE subscribers SET new_subscriber_alerted_at=? WHERE id=?', t, sub);
+    }
   }
   run(
     d,
     "UPDATE alert_queue SET status='sending',first_attempt_at=coalesce(first_attempt_at,?),attempts=attempts+1 WHERE id=?",
-    t,
-    id,
+    t, id,
   );
+  return { j, confirm, sub, payload, url, to, t, ...message };
+}
+export async function sendQueuedEmail(d: D, id: string) {
+  const attempt = d.db.transaction(() => prepare(d, id)).immediate();
+  if (!attempt) return;
+  const { j, confirm, sub, payload, url, to, t, text, items } = attempt;
   let provider: string;
   try {
     provider =
@@ -400,7 +306,10 @@ export async function sendQueuedEmail(d: D, id: string) {
             idempotencyKey: id,
           });
   } catch {
-    retry(d, 'alert_queue', id);
+    d.db.transaction(() => {
+      retry(d, 'alert_queue', id);
+      if (!confirm) schedulePending(d, sub);
+    })();
     return;
   }
   d.db.transaction(() => {
@@ -408,9 +317,8 @@ export async function sendQueuedEmail(d: D, id: string) {
     if (
       !run(
         d,
-        "UPDATE alert_queue SET status='sent',sent_at=?,message_ciphertext=NULL,payload_ciphertext=? WHERE id=?",
+        "UPDATE alert_queue SET status='sent',sent_at=?,message_ciphertext=CASE WHEN kind!='confirmation' THEN message_ciphertext END,payload_ciphertext=NULL WHERE id=?",
         sent,
-        Buffer.alloc(0),
         id,
       )
     )
@@ -441,14 +349,9 @@ export async function sendQueuedEmail(d: D, id: string) {
         provider,
         +items.some((f) => f.decision === 'overridden'),
       );
+      schedulePending(d, sub);
       for (const f of items)
         run(d, 'UPDATE overrides SET subscribers_reached=subscribers_reached+1 WHERE finding_id=?', f.id);
-      run(
-        d,
-        'UPDATE subscribers SET new_subscriber_alerted_at=coalesce(new_subscriber_alerted_at,?) WHERE id=?',
-        sent,
-        sub,
-      );
     }
   })();
 }

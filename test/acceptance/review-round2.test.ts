@@ -2,9 +2,9 @@ import { expect, it } from 'vitest';
 import { rakuten, sample, setup, start, yahoo } from './support.js';
 import { Telegram } from '../../src/adapters/telegram.js';
 import type { HttpClient } from '../../src/adapters/ports.js';
-import { adminDashboard } from '../../src/core/admin.js';
+import { adminAction, adminDashboard, adminSnapshot } from '../../src/core/admin.js';
 import type { CoreDependencies } from '../../src/core/contracts.js';
-import { releaseDigests, weeklyCap } from '../../src/core/delivery.js';
+import { weeklyCap } from '../../src/core/delivery.js';
 import { day, notify, one, run, site } from '../../src/core/shared.js';
 
 function stock<T extends { subject: string }>(messages: T[]) {
@@ -80,7 +80,7 @@ it('coalesces a transition burst into one accepted alert and one weekly-cap slot
   await offer(h, 7321);
   await h.flush();
   expect(h.count('alert_deliveries')).toBe(3);
-  expect(h.count('digest_items')).toBe(1);
+  expect(h.count('pending_products')).toBe(1);
   expect(stock(h.d.email.messages)).toHaveLength(3);
   expect(telegramAccepted).toHaveLength(4);
   expect(new Set(accepted).size).toBe(accepted.length);
@@ -115,7 +115,9 @@ it('keeps an attempted alert stable when a later transition arrives', async () =
   expect([...accepted.values()][0]).toContain('/' + first);
   h.advance(1000);
   const second = await offer(h, 5500);
-  expect(h.count('alert_queue', "kind='alert'")).toBe(2);
+  expect(h.count('alert_queue', "status='queued' AND message_ciphertext IS NOT NULL")).toBe(1);
+  expect(h.count('pending_products')).toBe(1);
+  await h.job('new_subscriber_alerts');
   await h.flush();
   h.advance(60000);
   await h.flush();
@@ -224,20 +226,20 @@ it('merges a later change into a deferred digest as one email and one cap slot',
     await h.flush();
   }
   expect(h.count('alert_deliveries')).toBe(3);
-  expect(h.count('alert_queue', "kind='alert' AND status='held'")).toBe(1);
+  expect(h.count('alert_queue', "kind='digest' AND status='queued'")).toBe(1);
   h.advance(7 * day);
-  releaseDigests(h.d);
   expect(h.count('alert_queue', "kind='digest' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
-  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','held','sending')")).toBe(0);
+  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','sending')")).toBe(0);
   h.advance(1000);
   await offer(h, 7321);
-  expect(h.count('alert_queue', "status IN ('queued','held','sending')")).toBe(1);
+  expect(h.count('alert_queue', "status IN ('queued','sending')")).toBe(1);
   expect(h.count('alert_queue', "kind='digest' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
   await h.flush();
   const alerts = stock(h.d.email.messages);
   expect(alerts).toHaveLength(4);
   expect(alerts.at(-1)!.text.match(/7321 JPY/g)).toHaveLength(1);
   expect(alerts.at(-1)!.text).not.toContain('6655 JPY');
+  expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(1);
   expect(h.count('alert_deliveries', "kind='alert'")).toBe(3);
   expect(h.count('alert_deliveries', "kind='digest'")).toBe(1);
   const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
@@ -253,11 +255,10 @@ it('appends a different product onto a deferred digest instead of a second alert
     await h.flush();
   }
   h.advance(7 * day);
-  releaseDigests(h.d);
   h.advance(1000);
   await h.make(sample(rakuten, {}, +h.d.now())).submit();
   expect(h.count('alert_queue', "kind='digest'")).toBe(1);
-  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','held','sending')")).toBe(0);
+  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','sending')")).toBe(0);
   await h.flush();
   const text = stock(h.d.email.messages).at(-1)!.text;
   expect(text).toContain('amazon.co.jp');
@@ -284,7 +285,7 @@ it('merges a later change into an unattempted new-subscriber alert', async () =>
   expect(h.count('alert_deliveries')).toBe(1);
 });
 
-it('keeps a product offered while a digest is held and sends both in one email', async () => {
+it('keeps all products offered during a weekly cap wait in one email', async () => {
   const h = setup();
   await h.subscribe();
   for (const price of [5000, 5500, 6050, 6655]) {
@@ -293,24 +294,25 @@ it('keeps a product offered while a digest is held and sends both in one email',
     await h.flush();
   }
   expect(h.count('alert_deliveries')).toBe(3);
-  expect(h.count('digest_items')).toBe(1);
-  h.advance(7 * day);
+  expect(h.count('pending_products')).toBe(1);
   for (const store of ['alpha', 'beta', 'gamma']) {
     h.advance(1000);
     await h.make(yahooOffer(store, +h.d.now())).submit();
   }
-  releaseDigests(h.d);
   await h.flush();
-  expect(h.count('alert_queue', "kind='digest' AND status='held'")).toBe(1);
-  expect(h.count('alert_deliveries')).toBe(6);
+  expect(h.count('pending_products')).toBe(4);
+  expect(h.count('alert_deliveries')).toBe(3);
   h.advance(1000);
   await h.make(sample(rakuten, {}, +h.d.now())).submit();
   await h.flush();
   h.advance(7 * day);
-  releaseDigests(h.d);
   await h.flush();
   const combined = stock(h.d.email.messages).filter(m => m.text.includes('rakuten.co.jp'));
   expect(combined).toHaveLength(1);
+  for (const store of ['alpha', 'beta', 'gamma']) expect(combined[0]!.text).toContain('/' + store + '/drink');
+  expect(combined[0]!.text.match(/^shopping\.yahoo\.co\.jp$/gm)).toHaveLength(3);
+  expect(h.count('pending_products')).toBe(0);
+  expect(h.count('alert_deliveries')).toBe(4);
   expect(combined[0]!.text.match(/^amazon\.co\.jp$/gm)).toHaveLength(1);
   expect(combined[0]!.text.match(/^rakuten\.co\.jp$/gm)).toHaveLength(1);
   expect(h.count('alert_deliveries', 'sent_at>' + (+h.d.now() - 7 * day))).toBe(1);
@@ -332,7 +334,10 @@ it('sends one email and one delivery when a budget-deferred alert joins an open 
   await h.make(sample(yahoo, {}, +h.d.now())).submit();
   await h.flush();
   expect(h.count('alert_queue', "kind='digest' AND status='queued' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
-  expect(h.count('alert_queue', "kind='alert' AND status='queued' AND attempts=0 AND message_ciphertext IS NULL AND last_error_code='provider_capacity'")).toBe(1);
+  expect(h.count('alert_queue', "status='queued' AND last_error_code='provider_capacity'")).toBe(1);
+  expect(h.count('pending_products')).toBe(2);
+  h.advance(1000);
+  await offer(h, 7321);
   h.advance(1000);
   await h.make(yahooOffer('shop', +h.d.now(), 5500)).submit();
   h.d.config.resendDailyLimit = 95;
@@ -341,6 +346,9 @@ it('sends one email and one delivery when a budget-deferred alert joins an open 
   const alerts = stock(h.d.email.messages);
   expect(alerts).toHaveLength(4);
   const text = alerts.at(-1)!.text;
+  expect(text.match(/^amazon\.co\.jp$/gm)).toHaveLength(1);
+  expect(text.match(/7321 JPY/g)).toHaveLength(1);
+  expect(text).not.toContain('6655 JPY');
   expect(text.match(/5500 JPY/g)).toHaveLength(1);
   expect(text.match(/^shopping\.yahoo\.co\.jp$/gm)).toHaveLength(1);
   expect(text).not.toContain('5000 JPY');
@@ -360,11 +368,11 @@ it('lists every current failure in admin and only the last day in the daily dige
   insertJob.run('edge-job', 'telegram', '{"text":"edge"}', 'sent-unknown', t - day, t - day, t - day);
   insertJob.run('new-job', 'telegram', '{"text":"new"}', 'failed', t, t, t);
   const insertAlert = h.d.db.prepare(
-    `INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at,payload_ciphertext,dedupe_key,status,failed_at)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at,status,failed_at)
+     VALUES (?,?,?,?,?,?,?)`,
   );
-  insertAlert.run('old-alert', sub, 'alert', t - day - 1, t - day - 1, Buffer.from('x'), 'old-alert', 'failed', t - day - 1);
-  insertAlert.run('new-alert', sub, 'alert', t, t, Buffer.from('y'), 'new-alert', 'failed', t);
+  insertAlert.run('old-alert', sub, 'alert', t - day - 1, t - day - 1, 'failed', t - day - 1);
+  insertAlert.run('new-alert', sub, 'alert', t, t, 'failed', t);
   await h.job('daily_digest');
   const payload = one<{ payload_json: string }>(h.d, "SELECT payload_json FROM admin_jobs WHERE kind='Daily review'")!;
   const review = JSON.parse(JSON.parse(payload.payload_json).text) as { failures: { id: string }[] };

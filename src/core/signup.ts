@@ -91,13 +91,12 @@ export async function processSignupQueue(d: D) {
       const secret = channel === 'sms' ? String(randomInt(1000000)).padStart(6, '0') : issueToken(d, 24).plaintext;
       run(
         d,
-        "INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at,payload_ciphertext,dedupe_key) VALUES (?,?,'confirmation',?,?,?,?)",
+        "INSERT INTO alert_queue(id,subscriber_id,kind,created_at,due_at,payload_ciphertext) VALUES (?,?,'confirmation',?,?,?)",
         req.id,
         id,
         t,
         t,
         seal(d, JSON.stringify({ net, secret })),
-        req.id,
       );
     })();
   }

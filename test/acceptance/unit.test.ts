@@ -163,12 +163,12 @@ it('req 12 weekly cap', async () => {
   }
   expect(count('alert_deliveries')).toBe(3);
   // The two held price changes are one unattempted intent, so the digest keeps the latest.
-  expect(count('digest_items')).toBe(1);
+  expect(count('pending_products')).toBe(1);
   advance(7 * day);
   await flush();
   expect(count('alert_deliveries', "kind='digest'")).toBe(1);
   expect(d.email.messages.filter(m => m.text.includes('9000 JPY'))).toHaveLength(1);
-  expect(count('digest_items')).toBe(0);
+  expect(count('pending_products')).toBe(0);
 });
 it('req 13, 25 tombstone', async () => {
   const { d, subscribe, app, count, signup, flush } = setup();

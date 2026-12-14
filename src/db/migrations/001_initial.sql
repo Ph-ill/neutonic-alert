@@ -64,14 +64,20 @@ CREATE TABLE product_state (
 ) STRICT;
 CREATE TABLE alert_queue (
  id TEXT PRIMARY KEY, subscriber_id TEXT NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
- finding_id TEXT REFERENCES findings(id), kind TEXT NOT NULL CHECK(kind IN ('confirmation','alert','digest','new_subscriber')),
- status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sending','sent','failed','held')),
+ kind TEXT NOT NULL CHECK(kind IN ('confirmation','alert','digest','new_subscriber')),
+ status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sending','sent','failed')),
  created_at INTEGER NOT NULL, due_at INTEGER NOT NULL, first_attempt_at INTEGER, sent_at INTEGER, failed_at INTEGER,
- attempts INTEGER NOT NULL DEFAULT 0, payload_ciphertext BLOB NOT NULL, dedupe_key TEXT NOT NULL UNIQUE, last_error_code TEXT,
+ attempts INTEGER NOT NULL DEFAULT 0, payload_ciphertext BLOB, last_error_code TEXT,
  message_ciphertext BLOB
 ) STRICT;
 CREATE INDEX alert_queue_due ON alert_queue(status,due_at);
-CREATE TABLE digest_items (subscriber_id TEXT NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE, finding_id TEXT NOT NULL REFERENCES findings(id), created_at INTEGER NOT NULL, PRIMARY KEY(subscriber_id,finding_id)) STRICT;
+CREATE UNIQUE INDEX one_active_email ON alert_queue(subscriber_id) WHERE status IN ('queued','sending');
+CREATE TABLE pending_products (
+ subscriber_id TEXT NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
+ product_key TEXT NOT NULL REFERENCES products(key), finding_id TEXT NOT NULL REFERENCES findings(id),
+ catalog_only INTEGER NOT NULL CHECK(catalog_only IN (0,1)),
+ PRIMARY KEY(subscriber_id,product_key)
+) STRICT;
 CREATE TABLE alert_deliveries (id TEXT PRIMARY KEY, subscriber_id TEXT NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE, finding_id TEXT REFERENCES findings(id), sent_at INTEGER NOT NULL, kind TEXT NOT NULL, provider_id TEXT, manually_verified INTEGER NOT NULL DEFAULT 0 CHECK(manually_verified IN (0,1))) STRICT;
 CREATE INDEX alert_deliveries_cap ON alert_deliveries(subscriber_id,sent_at);
 CREATE TABLE flags (subscriber_id TEXT NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE, finding_id TEXT NOT NULL REFERENCES findings(id), created_at INTEGER NOT NULL, PRIMARY KEY(subscriber_id,finding_id)) STRICT;

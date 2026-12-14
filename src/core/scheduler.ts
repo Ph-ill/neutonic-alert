@@ -1,7 +1,7 @@
 import { reserveEmail } from './email-budget.js';
 import type { CoreDependencies as D, SchedulerJob } from './contracts.js';
 import { day, hmac, hour, notify, now, one, retry, rows, run } from './shared.js';
-import { initialAlerts, releaseDigests, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
+import { initialAlerts, sendQueuedEmail, sendQueuedTelegram } from './delivery.js';
 import {
   assess,
   current,
@@ -129,13 +129,13 @@ async function adminMail(d: D) {
 }
 async function emailQueue(d: D) {
   await processSignupQueue(d);
-  d.db.transaction(() => releaseDigests(d))();
-  for (const j of rows<{ id: string }>(
-    d,
-    "SELECT id FROM alert_queue WHERE status='queued' AND due_at<=? ORDER BY due_at LIMIT 100",
-    now(d),
-  ))
+  // A successful retry can unblock products offered after that message froze.
+  for (let i = 0; i < 100; i++) {
+    const j = one<{ id: string }>(d,
+      "SELECT id FROM alert_queue WHERE status='queued' AND due_at<=? ORDER BY due_at,kind='confirmation' DESC,rowid LIMIT 1", now(d));
+    if (!j) break;
     await sendQueuedEmail(d, j.id);
+  }
   await adminMail(d);
 }
 async function telegramQueue(d: D) {

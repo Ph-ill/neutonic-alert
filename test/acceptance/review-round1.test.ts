@@ -32,10 +32,10 @@ it.each(['together', 'successive'])('Yahoo stores sharing an srid retain indepen
     await b.submit();
   }
   await h.flush();
-  expect(h.d.email.messages.slice(1).map(m => m.text)).toEqual([
-    expect.stringContaining('https://store.shopping.yahoo.co.jp/shop/drink.html\nピーチ\n5000 JPY'),
-    expect.stringContaining('https://store.shopping.yahoo.co.jp/other/drink.html\nピーチ\n6000 JPY'),
-  ]);
+  expect(h.d.email.messages.slice(1)).toHaveLength(1);
+  const text = h.d.email.messages[1]!.text;
+  expect(text).toContain('https://store.shopping.yahoo.co.jp/shop/drink.html\nピーチ\n5000 JPY');
+  expect(text).toContain('https://store.shopping.yahoo.co.jp/other/drink.html\nピーチ\n6000 JPY');
   h.advance(1000);
   await h.make(yahooOffer('shop', 5500, +h.d.now())).submit();
   h.advance(1000);
@@ -152,7 +152,7 @@ it('shares a persistent quota across confirmations, alerts, digests, admin mail 
   h.advance(7 * day - 30000 - 2000);
   h.d.config.resendDailyLimit = 2;
   await price(6655);
-  expect(h.count('digest_items')).toBe(1);
+  expect(h.count('pending_products')).toBe(1);
   await h.signup('b@example.test');
   notify(h.d, 'Before midnight', 'Admin notice before midnight', 'before-midnight');
   await h.flush();
