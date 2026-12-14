@@ -1,14 +1,127 @@
-import type { FastifyInstance } from 'fastify';
-import type { CoreDependencies } from './core/contracts.js';
-/** Run B wires typed modules, auth/rate limits, raw bot bodies and streaming HTML here.
- * Fail closed until implemented; do not buffer snapshot uploads in Fastify's JSON parser.
- */
-export function registerCoreRoutes(_app: FastifyInstance, _deps: CoreDependencies): void {
-  throw new Error("TODO core");
+import { Readable } from 'node:stream';
+import { isIP } from 'node:net';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { CoreDependencies as D, ActionResult } from './core/contracts.js';
+import { queueSignup } from './core/signup.js';
+import { confirmationPage, confirmCode, confirmEmail } from './core/confirm.js';
+import { unsubscribe, unsubscribePage, smsWebhook } from './core/unsubscribe.js';
+import {
+  adminAction,
+  adminDashboard,
+  adminSnapshot,
+  authenticateAdmin,
+  flagFinding,
+  flagPage,
+} from './core/admin.js';
+import { acceptReport, authenticateBot, botStatus, bounded, maxSnapshot, uploadSnapshot } from './core/bot.js';
+import { fail, limit } from './core/shared.js';
+const header = (r: FastifyRequest, k: string) => String(r.headers[k] ?? '');
+const fields = (obj: unknown) => (obj ?? {}) as Record<string, string>;
+const str = (x: unknown) => (typeof x === 'string' ? x : '');
+export function registerCoreRoutes(app: FastifyInstance, d: D) {
+  const context = (r: FastifyRequest) => {
+    const ip = header(r, 'cf-connecting-ip');
+    return { ip: isIP(ip) ? ip : r.ip, now: d.now() };
+  };
+  const actor = (r: FastifyRequest) => authenticateAdmin(d, header(r, 'cf-access-jwt-assertion'));
+  async function send(reply: FastifyReply, p: Promise<ActionResult>) {
+    const result = await p;
+    return reply.code(result.statusCode).send(result);
+  }
+  app.setErrorHandler((err: Error & { statusCode?: number }, _r, reply) => {
+    const code = err.statusCode ?? 500;
+    if (code === 401) reply.header('Date', d.now().toUTCString());
+    reply.code(code).send({ error: 'Request rejected' });
+  });
+  app.addHook('onRequest', async (r, reply) => {
+    if (/^\/(?:c|u|f|admin)(?:\/|$)/.test(r.url))
+      reply.headers({ 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+  });
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_r, body, done) =>
+    done(null, Object.fromEntries(new URLSearchParams(String(body)))),
+  );
+  app.post('/api/signup', (r, res) =>
+    send(
+      res,
+      queueSignup(
+        d,
+        { contact: str(fields(r.body).contact), turnstileToken: str(fields(r.body).turnstileToken) },
+        context(r),
+      ),
+    ),
+  );
+  app.post('/api/confirm-code', (r, res) =>
+    send(res, confirmCode(d, str(fields(r.body).contact), str(fields(r.body).code), context(r))),
+  );
+  app.get('/c/:token', (r) => confirmationPage(d, fields(r.params).token!));
+  app.post('/c/:token', (r) => confirmEmail(d, fields(r.params).token!, context(r)));
+  app.get('/u/:token', (r) => {
+    if (!limit(d, 'ip', context(r).ip, 'unsubscribe', 30)) fail(429);
+    return unsubscribePage(d, fields(r.params).token!);
+  });
+  app.post('/u/:token', (r) =>
+    unsubscribe(d, fields(r.params).token!, fields(r.body)['List-Unsubscribe'] === 'One-Click', context(r)),
+  );
+  app.get('/f/:token/:findingId', (r) => {
+    if (!limit(d, 'ip', context(r).ip, 'flag', 30)) fail(429);
+    return flagPage(d, fields(r.params).token!, fields(r.params).findingId!);
+  });
+  app.post('/f/:token/:findingId', (r) =>
+    flagFinding(d, fields(r.params).token!, fields(r.params).findingId!, context(r)),
+  );
+  app.post('/sms/webhook', (r) => smsWebhook(d, header(r, 'x-twilio-signature'), r.body));
+  app.get('/admin', async (r) => adminDashboard(d, await actor(r)));
+  app.get('/admin/snapshots/:findingId', async (r) =>
+    adminSnapshot(d, await actor(r), fields(r.params).findingId!),
+  );
+  app.post('/admin/actions', async (r) => {
+    const user = await actor(r);
+    if (!header(r, 'content-type').startsWith('application/json')) fail(415);
+    return adminAction(d, user, r.body as Parameters<typeof adminAction>[2]);
+  });
+  app.register(async (bot) => {
+    bot.removeAllContentTypeParsers();
+    bot.addContentTypeParser('*', (_r, stream, done) => done(null, stream));
+    async function auth(r: FastifyRequest, rawBody: Buffer) {
+      const authorization = header(r, 'authorization');
+      await authenticateBot(d, {
+        method: r.method,
+        path: r.url,
+        timestamp: header(r, 'x-timestamp'),
+        nonce: header(r, 'x-nonce'),
+        signature: header(r, 'x-signature'),
+        bearer: authorization.startsWith('Bearer ') ? authorization.slice(7) : '',
+        rawBody,
+      });
+    }
+    bot.get('/api/bot/status', async (r) => {
+      await auth(r, Buffer.alloc(0));
+      return botStatus(d);
+    });
+    bot.post('/api/bot/report', async (r) => {
+      const raw = await bounded(r.body as Readable, 65536, 400);
+      await auth(r, raw);
+      let report;
+      try {
+        report = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+      } catch {
+        fail(400);
+      }
+      return acceptReport(d, report);
+    });
+    bot.post('/api/bot/snapshot', async (r, res) => {
+      const length = Number(r.headers['content-length']);
+      if (length > maxSnapshot) fail(413);
+      const raw = await bounded(r.body as Readable, maxSnapshot);
+      await auth(r, raw);
+      const upload = await uploadSnapshot(d, {
+        stream: Readable.from([raw]),
+        contentLength: length,
+        contentType: header(r, 'content-type'),
+        runId: str(fields(r.query).run_id),
+        key: str(fields(r.query).key),
+      });
+      return res.code(upload.statusCode).send(upload);
+    });
+  });
 }
-export const coreRoutes = [
-  ['POST', '/api/signup'], ['GET', '/c/:token'], ['POST', '/c/:token'], ['POST', '/api/confirm-code'],
-  ['GET', '/u/:token'], ['POST', '/u/:token'], ['GET', '/f/:token/:findingId'], ['POST', '/f/:token/:findingId'],
-  ['POST', '/sms/webhook'], ['GET', '/api/bot/status'], ['POST', '/api/bot/report'], ['POST', '/api/bot/snapshot'],
-  ['GET', '/admin'], ['GET', '/admin/snapshots/:findingId'], ['POST', '/admin/actions']
-] as const;
