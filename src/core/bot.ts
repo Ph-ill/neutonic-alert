@@ -254,7 +254,8 @@ export async function uploadSnapshot(d: D, u: SnapshotUpload): Promise<{ statusC
   } catch {
     return reject('encoding', 400);
   }
-  if (/\x00|<meta\b[^>]*charset\s*=\s*["']?(?!utf-8\b)[a-z0-9_-]+/i.test(html)) reject('encoding', 400);
+  if (html.includes('\0') || /<meta\b[^>]*charset\s*=\s*["']?(?!utf-8\b)[a-z0-9_-]+/i.test(html))
+    reject('encoding', 400);
   if (sha256 !== f.expected_sha256) reject('hash', 400);
   if (!maintainDisk(d, bytes.length)) reject('disk', 507);
   const path = join(d.config.snapshotDirectory, u.runId, encodeURIComponent(u.key) + '.html');

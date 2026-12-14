@@ -17,7 +17,7 @@ export function parseYahoo(input: SnapshotInput) {
   const offer = json<{
     offers: { price: number; priceCurrency: string; availability: string; seller?: { name: string } };
   }>('#item-json-ld').offers;
-  clean();
+  $('script,style,noscript').remove();
   if ($('html').attr('lang') === undefined) {
     const header = text('header.PageFrame__header,[class^=SearchHeader]'),
       footer = text('footer.PageFrame__footer');
@@ -25,6 +25,7 @@ export function parseYahoo(input: SnapshotInput) {
       ['カート', 'お気に入り', '注文履歴'].every((x) => header.includes(x)) &&
       ['利用規約', 'プライバシーポリシー'].every((x) => footer.includes(x));
   }
+  clean();
   p.titleBlock = p.title = text('p[class^=styles_name__]');
   p.embeddedTitle = item?.name ?? null;
   p.brand = text('#itm_ov');

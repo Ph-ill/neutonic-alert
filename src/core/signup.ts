@@ -8,7 +8,7 @@ export function classifyContact(
   smsEnabled: boolean,
 ): { channel: 'sms' | 'email'; normalized: string } | { error: string } {
   const value = input.trim().toLowerCase();
-  if (value.length <= 254 && /^[^\s@,;<>\x00-\x1f]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(value))
+  if (value.length <= 254 && /^[^\s@,;<>\p{Cc}]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/u.test(value))
     return { channel: 'email', normalized: value };
   const phone = value.replace(/[\s()-]/g, '');
   if (/^\+?\d+$/.test(phone)) {
