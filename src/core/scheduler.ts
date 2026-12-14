@@ -159,7 +159,7 @@ export async function runJob(d: D, job: SchedulerJob) {
       await sync(d);
       break;
     case 'daily_digest':
-      notify(d, 'Daily review', JSON.stringify(review(d), null, 2), 'digest:' + Math.floor(t / day));
+      notify(d, 'Daily review', JSON.stringify(review(d, t - day), null, 2), 'digest:' + Math.floor(t / day));
       break;
     case 'stale':
       stale(d, t);

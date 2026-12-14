@@ -59,7 +59,7 @@ export async function authenticateAdmin(d: D, assertion: string | undefined): Pr
     fail(403);
   }
 }
-export function review(d: D) {
+export function review(d: D, failedSince?: number) {
   return {
     findings: rows(
       d,
@@ -73,13 +73,20 @@ export function review(d: D) {
       now(d) - day,
     ),
     overrides: rows(d, 'SELECT * FROM overrides WHERE created_at>=?', now(d) - day),
-    failures: rows(
-      d,
-      `SELECT id,kind FROM admin_jobs WHERE status IN ('failed','sent-unknown') AND failed_at>=?
-       UNION ALL SELECT id,kind FROM alert_queue WHERE status='failed' AND failed_at>=?`,
-      now(d) - day,
-      now(d) - day,
-    ),
+    failures:
+      failedSince === undefined
+        ? rows<{ id: string; kind: string }>(
+            d,
+            `SELECT id,kind FROM admin_jobs WHERE status IN ('failed','sent-unknown')
+             UNION ALL SELECT id,kind FROM alert_queue WHERE status='failed'`,
+          )
+        : rows<{ id: string; kind: string }>(
+            d,
+            `SELECT id,kind FROM admin_jobs WHERE status IN ('failed','sent-unknown') AND failed_at>=?
+             UNION ALL SELECT id,kind FROM alert_queue WHERE status='failed' AND failed_at>=?`,
+            failedSince,
+            failedSince,
+          ),
   };
 }
 export async function adminDashboard(d: D, _actor: AdminIdentity) {

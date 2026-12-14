@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { rakuten, sample, setup, start, yahoo } from './support.js';
 import { Telegram } from '../../src/adapters/telegram.js';
 import type { HttpClient } from '../../src/adapters/ports.js';
+import { adminDashboard } from '../../src/core/admin.js';
 import type { CoreDependencies } from '../../src/core/contracts.js';
 import { releaseDigests, weeklyCap } from '../../src/core/delivery.js';
 import { day, notify, one, run, site } from '../../src/core/shared.js';
@@ -21,6 +22,9 @@ function yahooOffer(store: string, t: number, price = 5000) {
     .replaceAll('5000', String(price))
     .replace('￥5,000', s.page.evidence_price);
   return s;
+}
+function failureIds(failures: { id: string }[]) {
+  return failures.map(f => f.id).sort();
 }
 async function offer(h: ReturnType<typeof setup>, price: number) {
   const s = sample(undefined, {}, +h.d.now());
@@ -343,7 +347,7 @@ it('sends one email and one delivery when a budget-deferred alert joins an open 
   expect(h.count('alert_deliveries', 'sent_at>' + (start + 7 * day))).toBe(1);
 });
 
-it('lists only the last day of failures in the daily digest', async () => {
+it('lists every current failure in admin and only the last day in the daily digest', async () => {
   const h = setup();
   await h.subscribe();
   const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
@@ -365,6 +369,10 @@ it('lists only the last day of failures in the daily digest', async () => {
   const review = JSON.parse(JSON.parse(payload.payload_json).text) as { failures: { id: string }[] };
   const failures = review.failures.map((f) => f.id).sort();
   expect(failures).toEqual(['edge-job', 'new-alert', 'new-job']);
+  const dash = await adminDashboard(h.d, { subject: 'phill', email: h.d.config.adminEmail });
+  const current = ['edge-job', 'new-alert', 'new-job', 'old-alert', 'old-job'];
+  expect(failureIds(dash.failures)).toEqual(current);
+  expect(failureIds(dash.review.failures)).toEqual(current);
 });
 
 it('retries a definitive Telegram rejection and then stops', async () => {
