@@ -17,8 +17,8 @@ const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN pro
  AND (later.outcome IN ('not_in_stock','delisted') OR later.decision='overridden')) AND
  ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
-// Unattempted intents for one subscriber and product share a queue row. An attempted
-// job keeps its idempotency key and frozen body; later evidence is a separate alert.
+// Unattempted intents for one subscriber share a queue row. An attempted job keeps
+// its idempotency key and frozen body; later evidence is a separate alert.
 function evidence(d: D, id: string) {
   const intent = one<Finding>(d, eligible + ' AND f.id=?', id);
   if (!intent || intent.decision === 'overridden') return intent;
@@ -60,6 +60,46 @@ function coalesceAlert(d: D, subscriber: string, findingId: string, product: str
   );
   return true;
 }
+// An open digest or new-subscriber send absorbs the change: replace that product's id, or append it.
+function coalesceBundle(d: D, subscriber: string, findingId: string, product: string) {
+  const pending = rows<{ id: string; payload_ciphertext: Buffer }>(
+    d,
+    `SELECT id,payload_ciphertext FROM alert_queue WHERE subscriber_id=? AND kind IN ('digest','new_subscriber')
+     AND status IN ('queued','held') AND attempts=0 AND message_ciphertext IS NULL ORDER BY created_at`,
+    subscriber,
+  );
+  if (!pending.length) return false;
+  for (const row of pending) {
+    const current = JSON.parse(open(d, row.payload_ciphertext)) as string[];
+    let replaced = false;
+    const ids = current.map((existing) => {
+      const key = one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', existing)?.product_key;
+      if (key !== product) return existing;
+      replaced = true;
+      return findingId;
+    });
+    if (!replaced) ids.push(findingId);
+    const unique = [...new Set(ids)];
+    const dedupe = [subscriber, ...unique].join(':');
+    run(
+      d,
+      `DELETE FROM alert_queue WHERE subscriber_id=? AND id!=? AND dedupe_key=? AND kind='alert'
+       AND status IN ('queued','held') AND attempts=0 AND message_ciphertext IS NULL`,
+      subscriber,
+      row.id,
+      dedupe,
+    );
+    run(
+      d,
+      'UPDATE alert_queue SET finding_id=?,payload_ciphertext=?,dedupe_key=? WHERE id=?',
+      unique[0]!,
+      seal(d, JSON.stringify(unique)),
+      dedupe,
+      row.id,
+    );
+  }
+  return true;
+}
 function coalesceTelegram(d: D, findingId: string, product: string) {
   const pending = rows<{ id: string }>(
     d,
@@ -94,7 +134,10 @@ export function queueAlerts(d: D, id: string, decision: Decision) {
   if (!decision.alert || decision.flagged || decision.state.suppressed) return;
   const product = one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', id)?.product_key;
   for (const s of rows<{ id: string }>(d, "SELECT id FROM subscribers WHERE status='confirmed'")) {
-    if (!product || !coalesceAlert(d, s.id, id, product)) enqueue(d, s.id, [id], 'alert');
+    d.db.transaction(() => {
+      if (product && coalesceBundle(d, s.id, id, product)) return;
+      if (!product || !coalesceAlert(d, s.id, id, product)) enqueue(d, s.id, [id], 'alert');
+    })();
   }
   if (!product || !coalesceTelegram(d, id, product)) notify(d, 'telegram', id, 'telegram:' + id);
 }

@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import { sample, setup, start } from './support.js';
+import { rakuten, sample, setup, start } from './support.js';
 import { Telegram } from '../../src/adapters/telegram.js';
 import type { HttpClient } from '../../src/adapters/ports.js';
 import type { CoreDependencies } from '../../src/core/contracts.js';
-import { weeklyCap } from '../../src/core/delivery.js';
+import { releaseDigests, weeklyCap } from '../../src/core/delivery.js';
 import { day, notify, one, site } from '../../src/core/shared.js';
 
 function stock<T extends { subject: string }>(messages: T[]) {
@@ -175,6 +175,75 @@ it('accepts one Telegram message when the response is lost and does not send it 
   const { startScheduler } = await import('../../src/core/scheduler.js');
   await startScheduler(h.d).stop();
   expect(accepted).toHaveLength(1);
+});
+
+it('merges a later change into a deferred digest as one email and one cap slot', async () => {
+  const h = setup();
+  await h.subscribe();
+  for (const price of [5000, 5500, 6050, 6655]) {
+    h.advance(1000);
+    await offer(h, price);
+    await h.flush();
+  }
+  expect(h.count('alert_deliveries')).toBe(3);
+  expect(h.count('alert_queue', "kind='alert' AND status='held'")).toBe(1);
+  h.advance(7 * day);
+  releaseDigests(h.d);
+  expect(h.count('alert_queue', "kind='digest' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
+  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','held','sending')")).toBe(0);
+  h.advance(1000);
+  await offer(h, 7321);
+  expect(h.count('alert_queue', "status IN ('queued','held','sending')")).toBe(1);
+  expect(h.count('alert_queue', "kind='digest' AND attempts=0 AND message_ciphertext IS NULL")).toBe(1);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(4);
+  expect(alerts.at(-1)!.text.match(/7321 JPY/g)).toHaveLength(1);
+  expect(alerts.at(-1)!.text).not.toContain('6655 JPY');
+  expect(h.count('alert_deliveries', "kind='alert'")).toBe(3);
+  expect(h.count('alert_deliveries', "kind='digest'")).toBe(1);
+  const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
+  expect(await weeklyCap(h.d, sub)).toMatchObject({ allowed: true });
+});
+
+it('appends a different product onto a deferred digest instead of a second alert', async () => {
+  const h = setup();
+  await h.subscribe();
+  for (const price of [5000, 5500, 6050, 6655]) {
+    h.advance(1000);
+    await offer(h, price);
+    await h.flush();
+  }
+  h.advance(7 * day);
+  releaseDigests(h.d);
+  h.advance(1000);
+  await h.make(sample(rakuten, {}, +h.d.now())).submit();
+  expect(h.count('alert_queue', "kind='digest'")).toBe(1);
+  expect(h.count('alert_queue', "kind='alert' AND status IN ('queued','held','sending')")).toBe(0);
+  await h.flush();
+  const text = stock(h.d.email.messages).at(-1)!.text;
+  expect(text).toContain('amazon.co.jp');
+  expect(text).toContain('rakuten.co.jp');
+  expect(h.count('alert_deliveries')).toBe(4);
+  expect(h.count('alert_deliveries', "kind='digest'")).toBe(1);
+});
+
+it('merges a later change into an unattempted new-subscriber alert', async () => {
+  const h = setup();
+  await h.make().submit();
+  await h.subscribe();
+  await h.job('new_subscriber_alerts');
+  expect(h.count('alert_queue', "kind='new_subscriber'")).toBe(1);
+  h.advance(1000);
+  await offer(h, 5500);
+  expect(h.count('alert_queue', "kind='new_subscriber'")).toBe(1);
+  expect(h.count('alert_queue', "kind='alert'")).toBe(0);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]!.text).toContain('5500 JPY');
+  expect(alerts[0]!.text.match(/5500 JPY/g)).toHaveLength(1);
+  expect(h.count('alert_deliveries')).toBe(1);
 });
 
 it('retries a definitive Telegram rejection and then stops', async () => {
