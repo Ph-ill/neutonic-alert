@@ -23,8 +23,8 @@ function heading(title: string) {
   return `<h1 aria-label="${escape(title)}"><span aria-hidden="true">${letters}</span></h1>`;
 }
 const flavours = ['Tropical Ice', 'Strawberry Lemonade', 'Wild Citrus', 'Blue Raspberry', 'Orange Sunrise', 'White Peach'];
-const cans = `<div class="cans" aria-hidden="true">${flavours.map((name, i) =>
-  `<div class="can can${i}">${eye}<span>${name.replace(' ', '<br>')}</span></div>`,
+const cans = `<div class="cans">${flavours.map((name, i) =>
+  `<div class="can can${i}" role="img" aria-label="${name}">${eye}<span>${name.replace(' ', '<br>')}</span></div>`,
 ).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
   const expressive = style.includes('success') || style.includes('slow');

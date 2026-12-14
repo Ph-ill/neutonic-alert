@@ -432,6 +432,7 @@ section h2 {
   border-radius: 25% 24% 30% 28% / 19% 20% 14% 15%;
   background:
     url(grain.svg),
+    linear-gradient(transparent 22%, var(--shade, transparent) 72%),
     radial-gradient(ellipse at 32% 20%, #fff5, transparent 56%),
     linear-gradient(var(--top) 8%, var(--base) 80%);
   box-shadow:
@@ -450,57 +451,59 @@ section h2 {
   /* Fit longer flavours without shrinking the height of the letters. */
   white-space: nowrap;
   transform: scaleX(var(--fit, 1));
-  font-size: 22cqi;
-  font-weight: 700;
-  line-height: 0.98;
+  font-size: 24cqi;
+  font-weight: 600;
+  line-height: 0.94;
   color: white;
-  -webkit-text-stroke: max(1.6px, 0.1em) var(--edge);
-  paint-order: stroke fill;
   text-shadow:
-    0 0.075em var(--edge),
-    0 0.13em 0.12em var(--edge);
+    0 0.06em 0.035em var(--bevel),
+    0 0.1em 0.12em var(--bevel);
 }
 .can0 {
-  --edge: #354854;
-  --fit: 0.92;
+  --shade: #718fa799;
+  --bevel: #678595;
+  --fit: 0.76;
   --x: 3.3%;
   --top: #fff;
   --base: #dedddd;
   --iris: #0fb0c3;
 }
 .can1 {
-  --edge: #79253b;
-  --fit: 0.68;
+  --bevel: #bc5066;
+  --fit: 0.61;
   --x: 22%;
   --top: #e3c554;
   --base: #d96f83;
   --iris: #db7085;
 }
 .can2 {
-  --edge: #41511c;
+  --bevel: #778d39;
+  --fit: 0.73;
   --x: 40.6%;
   --top: #e8d75d;
   --base: #aec377;
   --iris: #b1c777;
 }
 .can3 {
-  --edge: #173d64;
-  --fit: 0.75;
+  --bevel: #166c9c;
+  --fit: 0.65;
   --x: 59.2%;
   --top: #84bcd4;
   --base: #228bba;
   --iris: #c6365d;
 }
 .can4 {
-  --edge: #783608;
-  --fit: 0.96;
+  --bevel: #bd7117;
+  --fit: 0.8;
   --x: 77.8%;
   --top: #ecc456;
   --base: #e39526;
   --iris: #e2a004;
 }
 .can5 {
-  --edge: #753824;
+  --shade: #bc68483d;
+  --bevel: #b76b50;
+  --fit: 0.81;
   --x: 96.4%;
   --top: #e0d4ce;
   --base: #da9b82;

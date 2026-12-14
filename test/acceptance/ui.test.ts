@@ -258,12 +258,30 @@ it(
             const can = span.parentElement!.getBoundingClientRect();
             return {
               lines: Math.round(label.height / parseFloat(style.lineHeight)),
-              onFace: style.backgroundColor === 'rgba(0, 0, 0, 0)' && label.width <= can.width,
+              onFace: label.width <= can.width * 0.86,
+              bare: style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
+                style.boxShadow === 'none' && style.webkitTextStrokeWidth === '0px' &&
+                ['::before', '::after'].every((pseudo) => getComputedStyle(span, pseudo).content === 'none'),
+              fill: style.color,
+              shadow: style.textShadow,
               dominant: label.width > eye.width && label.top >= eye.bottom,
             };
           }),
         );
-        expect(labels).toEqual(Array(6).fill({ lines: 2, onFace: true, dominant: true }));
+        expect(await page.locator('.cans').getByRole('img', { name: /.+/ }).count()).toBe(6);
+        expect(labels).toHaveLength(6);
+        for (const { shadow, ...label } of labels) {
+          expect(label).toEqual({ lines: 2, onFace: true, bare: true, dominant: true, fill: 'rgb(255, 255, 255)' });
+          // Check the white fill against the bevel colour, before blur over the gradient.
+          const rgb = shadow.match(/rgb\((\d+), (\d+), (\d+)\)/);
+          expect(rgb).not.toBeNull();
+          const luminance = rgb!.slice(1).reduce((sum, value, i) => {
+            const c = Number(value) / 255;
+            const linear = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            return sum + linear * [0.2126, 0.7152, 0.0722][i]!;
+          }, 0);
+          expect(1.05 / (luminance + 0.05)).toBeGreaterThanOrEqual(3);
+        }
         await page.keyboard.press('Tab');
         expect(await page.evaluate(() => document.activeElement?.id)).toBe('contact');
         if (width === 360) {
