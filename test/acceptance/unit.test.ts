@@ -153,7 +153,7 @@ it('req 8, 10 product key', async () => {
   expect(productKey(yahoo, 'a')).not.toBe(productKey(yahoo, 'a-2'));
 });
 it('req 12 weekly cap', async () => {
-  const { subscribe, make, flush, count, advance } = setup();
+  const { d, subscribe, make, flush, count, advance } = setup();
   await subscribe();
   for (const n of [5000, 6000, 7000, 8000, 9000]) {
     const s = sample(amazon, { price_jpy: n, evidence_price: '￥' + n });
@@ -162,10 +162,12 @@ it('req 12 weekly cap', async () => {
     await flush();
   }
   expect(count('alert_deliveries')).toBe(3);
-  expect(count('digest_items')).toBe(2);
+  // The two held price changes are one unattempted intent, so the digest keeps the latest.
+  expect(count('digest_items')).toBe(1);
   advance(7 * day);
   await flush();
   expect(count('alert_deliveries', "kind='digest'")).toBe(1);
+  expect(d.email.messages.filter(m => m.text.includes('9000 JPY'))).toHaveLength(1);
   expect(count('digest_items')).toBe(0);
 });
 it('req 13, 25 tombstone', async () => {

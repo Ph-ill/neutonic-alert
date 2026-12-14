@@ -173,7 +173,7 @@ it('req 10 delisted reset restock', async () => {
   expect(state(d, key).inStock).toBe(false);
   await make().submit();
   await make().submit();
-  expect(count('admin_jobs', "kind='telegram'")).toBe(2);
+  expect(count('admin_jobs', "kind='telegram'")).toBe(1);
 });
 it('req 10 stale unverified gone to restock', async () => {
   const { make, d, subscribe, job, count } = setup();

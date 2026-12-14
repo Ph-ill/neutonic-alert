@@ -139,11 +139,8 @@ async function emailQueue(d: D) {
   await adminMail(d);
 }
 async function telegramQueue(d: D) {
-  for (const j of rows<{ payload_json: string }>(
-    d,
-    "SELECT payload_json FROM admin_jobs WHERE status='queued' AND kind='telegram'",
-  ))
-    await sendQueuedTelegram(d, JSON.parse(j.payload_json).text);
+  for (const j of rows<{ id: string }>(d, "SELECT id FROM admin_jobs WHERE status='queued' AND kind='telegram'"))
+    await sendQueuedTelegram(d, j.id);
 }
 export async function runJob(d: D, job: SchedulerJob) {
   const t = now(d);
@@ -190,8 +187,10 @@ export async function runJob(d: D, job: SchedulerJob) {
   }
 }
 export function startScheduler(d: D) {
-  for (const table of ['alert_queue', 'admin_jobs'])
-    run(d, `UPDATE ${table} SET status='queued' WHERE status='sending'`);
+  run(d, "UPDATE alert_queue SET status='queued' WHERE status='sending'");
+  run(d, "UPDATE admin_jobs SET status='queued' WHERE status='sending' AND kind!='telegram'");
+  // The request may already have been accepted. Never send that Telegram job again.
+  run(d, "UPDATE admin_jobs SET status='sent-unknown',failed_at=? WHERE status='sending' AND kind='telegram'", now(d));
   const active = new Map<string, Promise<void>>();
   function schedule(job: string, period: number, fn: () => Promise<void>) {
     const t = now(d);

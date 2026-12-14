@@ -3,8 +3,13 @@ import { day, now, one, run } from './shared.js';
 
 export function reserveEmail(d: D, table: 'alert_queue' | 'admin_jobs', id: string) {
   return d.db.transaction(() => {
-    const t = now(d), start = t - t % day, job = table + ':' + id;
+    const t = now(d), start = t - (t % day), job = table + ':' + id;
     if (one(d, 'SELECT 1 FROM email_budget WHERE window_start=? AND job_key=?', start, job)) return true;
+    // Resend keeps an idempotency key for 24 hours. Replaying a possibly accepted
+    // send must not take a second day's slot or wait for fresh capacity.
+    const attempted = one<{ first_attempt_at: number | null }>(d, `SELECT first_attempt_at FROM ${table} WHERE id=?`, id);
+    if (attempted?.first_attempt_at != null && t - attempted.first_attempt_at < day &&
+      one(d, 'SELECT 1 FROM email_budget WHERE job_key=?', job)) return true;
     const used = one<{ count: number }>(d, 'SELECT count(*) AS count FROM email_budget WHERE window_start=?', start)!.count;
     if (used >= d.config.resendDailyLimit) {
       // No provider attempt: retain the job without incrementing attempts or

@@ -1,5 +1,6 @@
 import { reserveEmail } from './email-budget.js';
 import { randomUUID } from 'node:crypto';
+import type { TelegramResult } from '../adapters/ports.js';
 import type { CoreDependencies as D, Decision } from './contracts.js';
 import { day, hmac, limit, notify, now, one, open, retry, rows, run, seal, site } from './shared.js';
 
@@ -16,8 +17,8 @@ const eligible = `SELECT f.*,p.retailer,p.canonical_url FROM findings f JOIN pro
  AND (later.outcome IN ('not_in_stock','delisted') OR later.decision='overridden')) AND
  ((f.decision='approved' AND f.verification='verified' AND s.in_stock=1 AND s.stale=0 AND s.gone_streak=0)
  OR (f.decision='overridden' AND NOT EXISTS (SELECT 1 FROM findings newer WHERE newer.product_key=f.product_key AND newer.rowid>f.rowid)))`;
-// The queued finding identifies the transition. New evidence can refresh its contents
-// until the first attempt, without changing the intent or provider idempotency key.
+// Unattempted intents for one subscriber and product share a queue row. An attempted
+// job keeps its idempotency key and frozen body; later evidence is a separate alert.
 function evidence(d: D, id: string) {
   const intent = one<Finding>(d, eligible + ' AND f.id=?', id);
   if (!intent || intent.decision === 'overridden') return intent;
@@ -37,6 +38,42 @@ function publicText(f: Finding) {
       : 'Pack size not listed',
   ].join('\n');
 }
+function coalesceAlert(d: D, subscriber: string, findingId: string, product: string) {
+  const pending = rows<{ id: string }>(
+    d,
+    `SELECT q.id FROM alert_queue q JOIN findings f ON f.id=q.finding_id
+     WHERE q.subscriber_id=? AND q.kind='alert' AND q.status IN ('queued','held')
+       AND q.attempts=0 AND q.message_ciphertext IS NULL AND f.product_key=? ORDER BY q.created_at`,
+    subscriber,
+    product,
+  );
+  if (!pending.length) return false;
+  const keep = pending[0]!;
+  for (const extra of pending.slice(1)) run(d, 'DELETE FROM alert_queue WHERE id=?', extra.id);
+  run(
+    d,
+    'UPDATE alert_queue SET finding_id=?,payload_ciphertext=?,dedupe_key=? WHERE id=?',
+    findingId,
+    seal(d, JSON.stringify([findingId])),
+    subscriber + ':' + findingId,
+    keep.id,
+  );
+  return true;
+}
+function coalesceTelegram(d: D, findingId: string, product: string) {
+  const pending = rows<{ id: string }>(
+    d,
+    `SELECT j.id FROM admin_jobs j JOIN findings f ON f.id=json_extract(j.payload_json,'$.text')
+     WHERE j.kind='telegram' AND j.status='queued' AND j.attempts=0 AND j.message_text IS NULL AND f.product_key=?
+     ORDER BY j.created_at`,
+    product,
+  );
+  if (!pending.length) return false;
+  const keep = pending[0]!;
+  for (const extra of pending.slice(1)) run(d, 'DELETE FROM admin_jobs WHERE id=?', extra.id);
+  run(d, 'UPDATE admin_jobs SET payload_json=? WHERE id=?', JSON.stringify({ text: findingId }), keep.id);
+  return true;
+}
 function enqueue(d: D, subscriber: string, ids: string[], kind: string) {
   const t = now(d);
   run(
@@ -55,10 +92,11 @@ function enqueue(d: D, subscriber: string, ids: string[], kind: string) {
 }
 export function queueAlerts(d: D, id: string, decision: Decision) {
   if (!decision.alert || decision.flagged || decision.state.suppressed) return;
+  const product = one<{ product_key: string }>(d, 'SELECT product_key FROM findings WHERE id=?', id)?.product_key;
   for (const s of rows<{ id: string }>(d, "SELECT id FROM subscribers WHERE status='confirmed'")) {
-    enqueue(d, s.id, [id], 'alert');
+    if (!product || !coalesceAlert(d, s.id, id, product)) enqueue(d, s.id, [id], 'alert');
   }
-  notify(d, 'telegram', id, 'telegram:' + id);
+  if (!product || !coalesceTelegram(d, id, product)) notify(d, 'telegram', id, 'telegram:' + id);
 }
 export function initialAlerts(d: D) {
   const t = now(d);
@@ -108,20 +146,39 @@ export function releaseDigests(d: D) {
     run(d, 'DELETE FROM digest_items WHERE subscriber_id=?', id);
   }
 }
-export async function sendQueuedTelegram(d: D, id: string) {
-  const job = 'telegram:' + id;
+export async function sendQueuedTelegram(d: D, job: string) {
   if (!run(d, "UPDATE admin_jobs SET status='sending' WHERE id=? AND status='queued'", job)) return;
-  const f = evidence(d, id);
-  const saved = one<{ message_text: string | null }>(d, 'SELECT message_text FROM admin_jobs WHERE id=?', job)?.message_text;
+  const row = one<{ payload_json: string; message_text: string | null }>(
+    d,
+    'SELECT payload_json, message_text FROM admin_jobs WHERE id=?',
+    job,
+  );
+  if (!row) return;
+  const findingId = JSON.parse(row.payload_json).text as string;
+  const saved = row.message_text;
+  const f = evidence(d, findingId);
   const text = saved ?? (f ? publicText(f) : null);
-  if (text) run(d, 'UPDATE admin_jobs SET message_text=? WHERE id=?', text, job);
-  let ok = true;
-  try {
-    if (f && text) ok = (await d.telegram.sendMessage(text)).ok;
-  } catch {
-    ok = false;
+  if (text && !saved) run(d, 'UPDATE admin_jobs SET message_text=? WHERE id=?', text, job);
+  if (!text) {
+    run(d, "UPDATE admin_jobs SET status='sent',failed_at=NULL WHERE id=?", job);
+    return;
   }
-  run(d, 'UPDATE admin_jobs SET status=?,failed_at=? WHERE id=?', ok ? 'sent' : 'failed', ok ? null : now(d), job);
+  let result: TelegramResult;
+  try {
+    result = await d.telegram.sendMessage(text);
+  } catch {
+    result = { ok: false, reason: 'sent-unknown', attempts: 1 };
+  }
+  if (result.ok) {
+    run(d, "UPDATE admin_jobs SET status='sent',failed_at=NULL WHERE id=?", job);
+    return;
+  }
+  // Ambiguous acceptance is at-most-once. Only a definitive rejection can be retried.
+  if (result.reason === 'sent-unknown') {
+    run(d, "UPDATE admin_jobs SET status='sent-unknown',failed_at=? WHERE id=?", now(d), job);
+    return;
+  }
+  run(d, "UPDATE admin_jobs SET status='failed',failed_at=? WHERE id=?", now(d), job);
 }
 interface Job {
   id: string;
@@ -197,7 +254,9 @@ export async function sendQueuedEmail(d: D, id: string) {
     items: Finding[] = [];
   if (confirm) {
     const newDay = j.reserved_at !== null && Math.floor(j.reserved_at / day) !== Math.floor(t / day);
-    if (j.status !== 'pending' || ((!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
+    // An email retry is still inside the provider idempotency window, so it does not take another daily slot.
+    const emailReplay = j.channel === 'email' && j.attempts > 0;
+    if (j.status !== 'pending' || (!emailReplay && (!j.attempts || newDay) && !reserve(d, j, payload.net))) return;
     text =
       j.channel === 'sms'
         ? 'Confirmation code: ' + payload.secret

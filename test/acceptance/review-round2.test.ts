@@ -1,0 +1,196 @@
+import { expect, it } from 'vitest';
+import { sample, setup, start } from './support.js';
+import { Telegram } from '../../src/adapters/telegram.js';
+import type { HttpClient } from '../../src/adapters/ports.js';
+import type { CoreDependencies } from '../../src/core/contracts.js';
+import { weeklyCap } from '../../src/core/delivery.js';
+import { day, notify, one, site } from '../../src/core/shared.js';
+
+function stock<T extends { subject: string }>(messages: T[]) {
+  return messages.filter(m => m.subject === 'Neutonic Japan stock alert');
+}
+async function offer(h: ReturnType<typeof setup>, price: number) {
+  const s = sample(undefined, {}, +h.d.now());
+  s.page.price_jpy = price;
+  s.page.evidence_price = '￥' + price.toLocaleString('en-US');
+  s.html = s.html.replace('￥5,000', s.page.evidence_price);
+  return h.make(s).submit();
+}
+
+it('coalesces a transition burst into one accepted alert and one weekly-cap slot', async () => {
+  const h = setup();
+  await h.subscribe();
+  const accepted: string[] = [];
+  const send = h.d.email.send.bind(h.d.email);
+  h.d.email.send = async m => {
+    const id = await send(m);
+    accepted.push(m.idempotencyKey);
+    return id;
+  };
+  const telegramAccepted: string[] = [];
+  const sendTelegram = h.d.telegram.sendMessage.bind(h.d.telegram);
+  h.d.telegram.sendMessage = async text => {
+    const result = await sendTelegram(text);
+    if (result.ok) telegramAccepted.push(text);
+    return result;
+  };
+  await offer(h, 5000);
+  h.advance(1000);
+  await offer(h, 5500);
+  expect(h.count('alert_queue', "kind='alert'")).toBe(1);
+  expect(h.count('admin_jobs', "kind='telegram'")).toBe(1);
+  await h.flush();
+  const alerts = stock(h.d.email.messages);
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]!.text).toContain('5500 JPY');
+  expect(alerts[0]!.text).not.toContain('5000 JPY');
+  expect(accepted.filter(id => id === alerts[0]!.idempotencyKey)).toHaveLength(1);
+  expect(telegramAccepted).toHaveLength(1);
+  expect(telegramAccepted[0]).toContain('5500 JPY');
+  expect(h.count('alert_deliveries')).toBe(1);
+  const sub = one<{ id: string }>(h.d, 'SELECT id FROM subscribers')!.id;
+  expect(await weeklyCap(h.d, sub)).toMatchObject({ allowed: true });
+  h.advance(1000);
+  await offer(h, 6050);
+  await h.flush();
+  h.advance(1000);
+  await offer(h, 6655);
+  await h.flush();
+  expect(h.count('alert_deliveries')).toBe(3);
+  expect(stock(h.d.email.messages)).toHaveLength(3);
+  expect(await weeklyCap(h.d, sub)).toMatchObject({ allowed: false });
+  h.advance(1000);
+  await offer(h, 7321);
+  await h.flush();
+  expect(h.count('alert_deliveries')).toBe(3);
+  expect(h.count('digest_items')).toBe(1);
+  expect(stock(h.d.email.messages)).toHaveLength(3);
+  expect(telegramAccepted).toHaveLength(4);
+  expect(new Set(accepted).size).toBe(accepted.length);
+});
+
+it('keeps an attempted alert stable when a later transition arrives', async () => {
+  const h = setup();
+  await h.subscribe();
+  const accepted = new Map<string, string>();
+  h.d.email.send = async m => {
+    const prior = accepted.get(m.idempotencyKey);
+    if (prior) {
+      expect(m.text).toBe(prior);
+      return 'replay-' + m.idempotencyKey;
+    }
+    accepted.set(m.idempotencyKey, m.text);
+    h.d.email.messages.push(m);
+    if (m.subject === 'Neutonic Japan stock alert' && accepted.size === 1) throw Error('Accepted, response lost');
+    return 'accepted-' + m.idempotencyKey;
+  };
+  const telegramAccepted: string[] = [];
+  const sendTelegram = h.d.telegram.sendMessage.bind(h.d.telegram);
+  h.d.telegram.sendMessage = async text => {
+    const result = await sendTelegram(text);
+    if (result.ok) telegramAccepted.push(text);
+    return result;
+  };
+  const first = await offer(h, 5000);
+  await h.flush();
+  expect(accepted.size).toBe(1);
+  expect([...accepted.values()][0]).toContain('5000 JPY');
+  expect([...accepted.values()][0]).toContain('/' + first);
+  h.advance(1000);
+  const second = await offer(h, 5500);
+  expect(h.count('alert_queue', "kind='alert'")).toBe(2);
+  await h.flush();
+  h.advance(60000);
+  await h.flush();
+  expect(accepted.size).toBe(2);
+  const bodies = [...accepted.values()];
+  expect(bodies.filter(text => text.includes('5000 JPY') && text.includes('/' + first))).toHaveLength(1);
+  expect(bodies.filter(text => text.includes('5500 JPY') && text.includes('/' + second))).toHaveLength(1);
+  expect(h.count('alert_deliveries')).toBe(2);
+  expect(telegramAccepted).toHaveLength(2);
+  expect(telegramAccepted[0]).toContain('5000 JPY');
+  expect(telegramAccepted[1]).toContain('5500 JPY');
+});
+
+it('replays a possibly accepted confirmation across midnight without a second budget slot', async () => {
+  const h = setup();
+  h.d.config.resendDailyLimit = 1;
+  const accepted = new Map<string, { id: string; text: string; window: number }>();
+  let quotaRejections = 0;
+  let lose = true;
+  h.d.email.send = async m => {
+    const prior = accepted.get(m.idempotencyKey);
+    if (prior) {
+      expect(m.text).toBe(prior.text);
+      return prior.id;
+    }
+    const window = Math.floor(+h.d.now() / day);
+    if ([...accepted.values()].filter(value => value.window === window).length >= h.d.config.resendDailyLimit) {
+      quotaRejections++;
+      throw Error('Quota exceeded');
+    }
+    const id = 'accepted-' + accepted.size;
+    accepted.set(m.idempotencyKey, { id, text: m.text, window });
+    h.d.email.messages.push(m);
+    if (lose) throw Error('Accepted, response lost');
+    return id;
+  };
+  h.advance(day - 30000);
+  expect((await h.signup()).statusCode).toBe(202);
+  await h.flush();
+  expect(accepted.size).toBe(1);
+  lose = false;
+  h.advance(30000);
+  notify(h.d, 'Midnight', 'Admin fills the new window', 'midnight-admin');
+  await h.flush();
+  h.advance(30000);
+  await h.flush();
+  expect(quotaRejections).toBe(0);
+  expect(accepted.size).toBe(2);
+  expect(h.count('email_budget', "job_key LIKE 'alert_queue:%'")).toBe(1);
+  expect(h.count('email_budget', "job_key LIKE 'admin_jobs:%'")).toBe(1);
+  expect(one(h.d, "SELECT window_start FROM email_budget WHERE job_key LIKE 'alert_queue:%'")).toEqual({ window_start: start });
+  expect(one(h.d, "SELECT window_start FROM email_budget WHERE job_key LIKE 'admin_jobs:%'")).toEqual({ window_start: start + day });
+  expect(h.count('tokens', "purpose='confirm' AND sent_at IS NOT NULL")).toBe(1);
+  const link = h.d.email.messages.find(m => m.subject === 'Confirm my alerts')!.text.split('\n')[1]!.replace(site, '');
+  expect((await h.app.inject({ method: 'POST', url: link })).statusCode).toBe(200);
+  expect(h.count('subscribers', "status='confirmed'")).toBe(1);
+});
+
+it('accepts one Telegram message when the response is lost and does not send it again', async () => {
+  const h = setup();
+  await h.subscribe();
+  const accepted: string[] = [];
+  const http: HttpClient = async (_url, init) => {
+    accepted.push(JSON.parse(String(init?.body)).text);
+    throw new Error('response lost');
+  };
+  const deps: CoreDependencies = h.d;
+  deps.telegram = new Telegram('123456:' + 'T'.repeat(35), '-100', http, async () => {});
+  await h.make().submit();
+  await h.flush();
+  await h.flush();
+  expect(accepted).toHaveLength(1);
+  expect(h.count('admin_jobs', "kind='telegram' AND status='sent-unknown'")).toBe(1);
+  const { startScheduler } = await import('../../src/core/scheduler.js');
+  await startScheduler(h.d).stop();
+  expect(accepted).toHaveLength(1);
+});
+
+it('retries a definitive Telegram rejection and then stops', async () => {
+  const h = setup();
+  await h.subscribe();
+  let calls = 0;
+  const http: HttpClient = async () => {
+    calls++;
+    return new Response(JSON.stringify({ ok: false }), { status: 400 });
+  };
+  const deps: CoreDependencies = h.d;
+  deps.telegram = new Telegram('123456:' + 'T'.repeat(35), '-100', http, async () => {});
+  await h.make().submit();
+  await h.flush();
+  expect(calls).toBe(4);
+  expect(h.count('admin_jobs', "kind='telegram' AND status='failed'")).toBe(1);
+  await h.flush();
+  expect(calls).toBe(4);
+});

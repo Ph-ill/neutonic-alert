@@ -46,11 +46,18 @@ describe('req 11 Telegram provider decision', () => {
     expect(http.mock.calls[0]![0]).toBe('https://api.telegram.org/bottoken/sendMessage');
     expect(JSON.parse(http.mock.calls[0]![1]!.body as string)).toEqual({ chat_id: '-100', text: 'ニュートニック' });
   });
-  it('retries three times with exponential backoff then returns digest-ready failure', async () => {
-    const http = vi.fn<HttpClient>().mockRejectedValue(new Error('secret URL'));
+  it('retries definitive rejections three times with exponential backoff', async () => {
+    const http = vi.fn<HttpClient>().mockResolvedValue(json({ ok: false }, 500));
     const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
     expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'delivery_failed', attempts: 4 });
     expect(http).toHaveBeenCalledTimes(4); expect(sleep.mock.calls.flat()).toEqual([1000, 2000, 4000]);
+  });
+  it('does not retry a request whose response was lost', async () => {
+    let accepted = 0;
+    const http = vi.fn<HttpClient>(async () => { accepted++; throw new Error('response lost'); });
+    const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
+    expect(await new Telegram('token', '-100', http, sleep).sendMessage('public')).toEqual({ ok: false, reason: 'sent-unknown', attempts: 1 });
+    expect(accepted).toBe(1); expect(sleep).not.toHaveBeenCalled();
   });
   it('recovers from HTTP and API failures without extra attempts', async () => {
     const http = vi.fn<HttpClient>().mockResolvedValueOnce(json({}, 500)).mockResolvedValueOnce(json({ ok: false })).mockResolvedValueOnce(json({ ok: true }));
