@@ -7,6 +7,7 @@ const types: Record<string, string> = {
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.webp': 'image/webp',
+  '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
 export function assets(app: FastifyInstance) {

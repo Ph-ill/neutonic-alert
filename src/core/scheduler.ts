@@ -1,3 +1,4 @@
+import { adminHtml } from '../ui/email.js';
 import { reserveEmail } from './email-budget.js';
 import type { CoreDependencies as D, SchedulerJob } from './contracts.js';
 import { day, hmac, hour, notify, now, one, retry, rows, run } from './shared.js';
@@ -96,7 +97,7 @@ function stale(d: D, t: number) {
     notify(d, 'No verified report', 'No verified pages for 36 hours');
 }
 async function adminMail(d: D) {
-  for (const j of rows<{ id: string; kind: string; payload_json: string; first_attempt_at: number | null }>(
+  for (const j of rows<{ id: string; kind: string; payload_json: string; message_text: string | null; first_attempt_at: number | null }>(
     d,
     "SELECT * FROM admin_jobs WHERE status='queued' AND kind!='telegram' AND due_at<=?",
     now(d),
@@ -106,9 +107,14 @@ async function adminMail(d: D) {
       continue;
     }
     if (!reserveEmail(d, 'admin_jobs', j.id)) continue;
+    // The payload already freezes the text. Save the rendered part with the first
+    // attempt so retries across template changes (including old text-only jobs) match.
+    const { text } = JSON.parse(j.payload_json);
+    const html = j.first_attempt_at === null ? adminHtml(j.kind, text) : j.message_text ?? '';
     run(
       d,
-      "UPDATE admin_jobs SET status='sending',attempts=attempts+1,first_attempt_at=coalesce(first_attempt_at,?) WHERE id=?",
+      "UPDATE admin_jobs SET status='sending',message_text=?,attempts=attempts+1,first_attempt_at=coalesce(first_attempt_at,?) WHERE id=?",
+      html,
       now(d),
       j.id,
     );
@@ -116,8 +122,8 @@ async function adminMail(d: D) {
       await d.email.send({
         to: d.config.adminEmail,
         subject: j.kind,
-        text: JSON.parse(j.payload_json).text,
-        html: '',
+        text,
+        html,
         unsubscribeUrl: null,
         idempotencyKey: j.id,
       });

@@ -13,7 +13,7 @@ describe('req 11, 13, 21 Resend', () => {
     const [url, init] = http.mock.calls[0]!;
     expect(url).toBe('https://api.resend.com/emails');
     expect(init?.headers).toMatchObject({ Authorization: 'Bearer send', 'Idempotency-Key': 'job-1' });
-    expect(JSON.parse(init!.body as string)).toMatchObject({ subject: message.subject, text: message.text, headers: { 'List-Unsubscribe': `<${message.unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
+    expect(JSON.parse(init!.body as string)).toMatchObject({ subject: message.subject, text: message.text, html: message.html, headers: { 'List-Unsubscribe': `<${message.unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
   });
   it('reads every suppression page with the separate read credential', async () => {
     const first = { id: 'a', email: 'a@example.com', origin: 'bounce', created_at: '2026-12-13' };
