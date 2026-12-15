@@ -11,14 +11,16 @@ export function escape(value: unknown) {
 }
 
 // Keep the clay letters decorative. Screen readers get the whole heading once.
-function heading(title: string) {
+function heading(title: string, landing: boolean) {
   let i = 0;
   const letters = title
     .split(' ')
     .map((word) => {
       const glyphs = [...word].map((c) => {
         const letter = escape(c);
-        return `<b class="c${i++ % 8}" data-letter="${letter}">${letter}</b>`;
+        const colour = `c${i++ % 8}`;
+        if (landing) return `<b class="${colour}"><span data-letter="${letter}">${letter}</span></b>`;
+        return `<b class="${colour}" data-letter="${letter}">${letter}</b>`;
       });
       return '<span>' + glyphs.join('') + '</span>';
     })
@@ -42,7 +44,8 @@ const cans = `<div class="cans">${flavours.map(can).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
   const slow = style.includes('slow');
   const panelEye = slow ? animatedEye : style.includes('success') ? eye : '';
-  const movingEye = slow || style.includes('landing');
+  const isLanding = style.includes('landing');
+  const movingEye = slow || isLanding;
   const admin = style.includes('admin');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -52,12 +55,12 @@ export function page(title: string, body: string, style = '', displayCans = fals
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
 <link rel="preload" as="font" type="font/woff2" href="/assets/fredoka-latin-700-normal.woff2" crossorigin>
-<link rel="stylesheet" href="/assets/shop.css?v=4">
-${movingEye ? '<script defer src="/assets/motion.js?v=3"></script>' : ''}
+<link rel="stylesheet" href="/assets/shop.css?v=${isLanding ? 5 : 4}">
+${movingEye ? `<script defer src="/assets/motion.js?v=${isLanding ? 4 : 3}"></script>` : ''}
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
 ${displayCans || panelEye || movingEye ? eyeDefs : ''}
-<main><div class="panel">${panelEye}${heading(title)}
+<main><div class="panel">${panelEye}${heading(title, isLanding)}
 ${admin ? '<noscript><p>Review actions require the admin script. Enable JavaScript and reload this page.</p></noscript>' : ''}
 ${body}</div>${displayCans ? cans : ''}</main>
 <footer>${

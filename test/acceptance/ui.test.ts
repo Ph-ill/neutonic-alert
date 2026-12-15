@@ -492,12 +492,18 @@ it(
         await page.mouse.move(width - 1, 1);
         await expect.poll(offsetX).toBeGreaterThan(0);
         if (width < 640) {
+          await page.touchscreen.tap(5, 5);
+          await expect.poll(offsetX).toBeLessThan(0);
+          await expect.poll(offsetX).toBe(0);
           // Continuous sway means a can never passes Playwright's stability check.
           for (const selector of ['h1 b', '.contact-heading .eye', '.can0', 'button']) {
             const target = page.locator(selector).first();
             const box = (await target.boundingBox())!;
             await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-            expect(await target.evaluate((el) => getComputedStyle(el).animationName)).toBe('squish');
+            const names = await target.evaluate((el) => getComputedStyle(el).animationName.split(', '));
+            expect(names).toContain('squish');
+            if (selector === 'h1 b') expect(names).toContain('ripple');
+            if (selector === '.can0') expect(names).toContain('sway');
             expect(await page.locator('.burst span').count()).toBe(5);
           }
         }

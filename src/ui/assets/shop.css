@@ -76,7 +76,8 @@ h1 span span,
 h1 b {
   display: inline-block;
 }
-h1 b {
+/* Keep the gradient and shadows on a static child while the landing letter moves. */
+h1 [data-letter] {
   --edge: color-mix(in srgb, var(--c) 54%, #431223);
   position: relative;
   color: transparent;
@@ -85,11 +86,13 @@ h1 b {
     -1px 0.03em var(--edge), 1px 0.03em var(--edge),
     -1px 0.06em var(--edge), 1px 0.06em var(--edge),
     0.015em 0.08em 0.09em #411a1866, 0.015em 0.13em 0.09em #411a18ad;
+}
+h1 b {
   --tilt: rotate(var(--angle, -4deg)) scaleY(1.13);
   transform: var(--tilt);
 }
 /* Paint the grain and gradient above the shadows so the face stays bright. */
-h1 b::after {
+h1 [data-letter]::after {
   content: attr(data-letter);
   position: absolute;
   inset: 0;
@@ -884,10 +887,10 @@ dialog input {
   60%, 80% { transform: translate(14%, -3%); }
 }
 @keyframes squish {
-  0%, 100% { transform: var(--tilt, scale(1)); }
-  25% { transform: var(--tilt, scale(1)) scale(1.18, 0.72); }
-  50% { transform: var(--tilt, scale(1)) scale(0.88, 1.16); }
-  75% { transform: var(--tilt, scale(1)) scale(1.06, 0.94); }
+  0%, 100% { scale: 1; }
+  25% { scale: 1.18 0.72; }
+  50% { scale: 0.88 1.16; }
+  75% { scale: 1.06 0.94; }
 }
 @keyframes sway {
   0%, 100% { transform: var(--tilt, translateY(0)) rotate(-1.6deg); }
@@ -912,13 +915,16 @@ dialog input {
 }
 @media (prefers-reduced-motion: no-preference) {
   .landing h1 b {
-    animation: ripple 7s var(--delay, 0s) ease-in-out infinite;
+    --loop: ripple 7s var(--delay, 0s) ease-in-out infinite;
+    animation: var(--loop);
   }
   .landing .can {
-    animation: sway 3.6s var(--delay, 0s) ease-in-out infinite;
+    --loop: sway 3.6s var(--delay, 0s) ease-in-out infinite;
+    animation: var(--loop);
   }
+  /* Squish uses scale so the underlying transform loop keeps its stagger. */
   .landing .pressed {
-    animation: squish 0.48s ease-in-out;
+    animation: squish 0.65s ease-in-out, var(--loop, none);
   }
   .landing {
     isolation: isolate;
@@ -1049,12 +1055,12 @@ dialog input {
   }
 }
 @media (forced-colors: active) {
-  h1 b {
+  h1 [data-letter] {
     color: CanvasText;
     text-shadow: none;
     -webkit-text-stroke: 0;
   }
-  h1 b::after {
+  h1 [data-letter]::after {
     content: none;
   }
 }

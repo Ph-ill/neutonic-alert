@@ -1,45 +1,57 @@
-/* global document, window, IntersectionObserver, requestAnimationFrame, cancelAnimationFrame, setTimeout, clearTimeout */
+/* global document, window, IntersectionObserver, requestAnimationFrame, cancelAnimationFrame */
 const eye = document.querySelector('.animated.eye');
 const pupil = document.querySelector('.contact-heading .pupil');
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 let visible = false;
 let pointer;
-let idleTimer;
+let glance;
 let frame;
 
 function schedule() {
-  if (!frame && visible && !document.hidden && !reduced.matches && pupil) {
+  if (pointer && !frame && visible && !document.hidden && !reduced.matches && pupil) {
     frame = requestAnimationFrame(follow);
   }
 }
 
 function follow() {
   frame = undefined;
-  let targetX = 0;
-  let targetY = 0;
-  if (pointer) {
-    const rect = eye.getBoundingClientRect();
-    const dx = pointer.clientX - rect.left - rect.width * 0.5;
-    const dy = pointer.clientY - rect.top - rect.height * 0.51;
-    // In SVG units the iris has 23 units of clearance from centre, the pupil needs 15.
-    const scale = 8 / Math.max(1, rect.width, Math.hypot(dx, dy));
-    targetX = dx * scale;
-    targetY = dy * scale;
+  const rect = eye.getBoundingClientRect();
+  const dx = pointer.clientX - rect.left - rect.width * 0.5;
+  const dy = pointer.clientY - rect.top - rect.height * 0.51;
+  // In SVG units the iris has 23 units of clearance from centre, the pupil needs 15.
+  const scale = 8 / Math.max(1, rect.width, Math.hypot(dx, dy));
+  const transform = `translate(${dx * scale}%, ${dy * scale}%)`;
+  if (pointer.touch) {
+    // Run the look and return together with the burst and squish, without a second timer.
+    const start = window.getComputedStyle(pupil).transform;
+    glance?.cancel();
+    pupil.style.transform = '';
+    glance = pupil.animate([
+      { transform: start, easing: 'ease-out' },
+      { transform, offset: 0.3 },
+      { transform, offset: 0.7, easing: 'ease-out' },
+      { transform: 'none' },
+    ], 650);
+    pointer = undefined;
+  } else {
+    glance?.cancel();
+    glance = undefined;
+    pupil.style.transform = transform;
   }
-  pupil.style.transform = pointer ? `translate(${targetX}%, ${targetY}%)` : '';
 }
 
 function track(event) {
   if (reduced.matches || !event.isPrimary) return;
-  pointer = { clientX: event.clientX, clientY: event.clientY };
-  clearTimeout(idleTimer);
-  if (event.pointerType === 'touch') {
-    idleTimer = setTimeout(() => {
-      pointer = undefined;
-      schedule();
-    }, 800);
+  const touch = event.pointerType === 'touch';
+  if (touch && (!visible || document.hidden)) return;
+  pointer = { clientX: event.clientX, clientY: event.clientY, touch };
+  // Read eye geometry before press() changes styles and inserts the burst.
+  if (event.type === 'pointerdown' && visible && !document.hidden) {
+    cancelAnimationFrame(frame);
+    follow();
+  } else {
+    schedule();
   }
-  schedule();
 }
 
 function updateMotion() {
@@ -52,6 +64,8 @@ function updateMotion() {
   if (inactive || !visible) {
     cancelAnimationFrame(frame);
     frame = undefined;
+    glance?.cancel();
+    if (pointer?.touch) pointer = undefined;
     if (reduced.matches && pupil) {
       pointer = undefined;
       pupil.style.transform = '';
@@ -148,18 +162,6 @@ function setupLanding() {
   burst.addEventListener('animationend', (event) => event.target.remove());
   document.addEventListener('animationend', (event) => {
     if (event.animationName !== 'squish') return;
-    const target = event.target;
-    // Rejoin the stagger without running two transform animations on one layer.
-    const group = target.closest('h1, .cans');
-    const peer = group?.getAnimations({ subtree: true }).find(isIdle);
-    target.classList.remove('pressed');
-    if (peer) {
-      const loop = target.getAnimations().find(isIdle);
-      if (loop) loop.currentTime = peer.currentTime;
-    }
+    event.target.classList.remove('pressed');
   });
-}
-
-function isIdle(animation) {
-  return animation.animationName === 'ripple' || animation.animationName === 'sway';
 }
