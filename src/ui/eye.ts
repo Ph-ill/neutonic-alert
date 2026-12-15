@@ -1,8 +1,6 @@
-const iris = `<rect x="27" y="28" width="46" height="46" rx="17" fill="currentColor"/>
-  <g class="pupil">
-    <circle cx="50" cy="51" r="15" fill="#202125"/>
-    <circle cx="44" cy="45" r="4.6" fill="white"/>
-  </g>`;
+const irisBase = `<rect x="27" y="28" width="46" height="46" rx="17" fill="currentColor"/>`;
+const pupil = `<circle cx="50" cy="51" r="15" fill="#202125"/>
+  <circle cx="44" cy="45" r="4.6" fill="white"/>`;
 
 // One set of paint servers per page. The cans inherit their iris colour from CSS.
 export const eyeDefs = `<svg aria-hidden="true" width="0" height="0" class="eye-defs">
@@ -40,7 +38,7 @@ export const eyeDefs = `<svg aria-hidden="true" width="0" height="0" class="eye-
   <path id="almond" d="M8 51Q50 3 92 51Q50 99 8 51Z"/>
   <clipPath id="lids"><use href="#almond"/></clipPath>
   <g id="iris">
-    ${iris}
+    ${irisBase}${pupil}
   </g>
   <clipPath id="scaled-lids" clipPathUnits="objectBoundingBox"><use href="#almond" transform="scale(.01)"/></clipPath>
 </defs></svg>`;
@@ -59,6 +57,9 @@ export const animatedEye = `<i class="eye animated" aria-hidden="true">
   <svg viewBox="0 0 100 100"><use href="#marble"/></svg>
   <i class="blink">
     <svg viewBox="0 0 100 100"><use href="#almond" fill="url(#pearl)" stroke="#57263d" stroke-width="2"/></svg>
-    <i class="lids"><svg class="gaze" viewBox="0 0 100 100">${iris}</svg></i>
+    <i class="lids"><i class="gaze">
+      <svg viewBox="0 0 100 100">${irisBase}</svg>
+      <svg class="pupil" viewBox="0 0 100 100">${pupil}</svg>
+    </i></i>
   </i>
 </i>`;

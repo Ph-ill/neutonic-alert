@@ -275,6 +275,7 @@ it(
         const page = await browser.newPage({
           baseURL,
           viewport: { width, height: width === 1280 ? 720 : 640 },
+          hasTouch: width < 640,
           reducedMotion: 'reduce',
         });
         await page.route('**/*', (route) => {
@@ -466,12 +467,18 @@ it(
         await go('/');
         expect(await page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
         expect(await animation('.contact-heading .blink')).toBe('blink');
+        expect(await animation('h1 b >> nth=0')).toBe('ripple');
+        expect(await animation('.can0')).toBe('sway');
+        expect(await page.locator('.ambient span').count()).toBe(width < 640 ? 6 : 12);
         expect(await page.locator('.cans .eye').count()).toBe(6);
         expect(await page.locator('h1 b').first().evaluate((el) => getComputedStyle(el).filter)).toBe('none');
         const blinkState = () => page.locator('.contact-heading .blink')
           .evaluate((el) => getComputedStyle(el).animationPlayState);
-        const offscreen = await page.addStyleTag({ content: '.contact-heading { transform: translateY(-200vh) }' });
+        const offscreen = await page.addStyleTag({
+          content: '.contact-heading, h1, .cans { transform: translateY(-200vh) }',
+        });
         await expect.poll(blinkState).toBe('paused');
+        await expect.poll(() => page.locator('h1.paused, .cans.paused').count()).toBe(2);
         await offscreen.evaluate((el) => { el.textContent = ''; });
         await expect.poll(blinkState).toBe('running');
         await page.locator('#contact').focus();
@@ -484,8 +491,25 @@ it(
         await expect.poll(offsetX).toBeLessThan(0);
         await page.mouse.move(width - 1, 1);
         await expect.poll(offsetX).toBeGreaterThan(0);
+        if (width < 640) {
+          await page.touchscreen.tap(5, 5);
+          await expect.poll(offsetX).toBeLessThan(0);
+          await expect.poll(offsetX).toBe(0);
+          // Continuous sway means a can never passes Playwright's stability check.
+          for (const selector of ['h1 b', '.contact-heading .eye', '.can0', 'button']) {
+            const target = page.locator(selector).first();
+            const box = (await target.boundingBox())!;
+            await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+            const names = await target.evaluate((el) => getComputedStyle(el).animationName.split(', '));
+            expect(names).toContain('squish');
+            if (selector === 'h1 b') expect(names).toContain('ripple');
+            if (selector === '.can0') expect(names).toContain('sway');
+            expect(await page.locator('.burst span').count()).toBe(5);
+          }
+        }
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await expect.poll(offsetX).toBe(0);
+        await expect.poll(() => page.locator('.confetti, .pressed').count()).toBe(0);
         expect(await animation('.contact-heading .blink')).toBe('none');
         await page.close();
       }
