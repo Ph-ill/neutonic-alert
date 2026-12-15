@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { sample, setup } from './support.js';
 
 const headers = { accept: 'text/html' };
-const footer = 'Unofficial fan alert page, not affiliated with Neutonic';
+const footer = 'pootonic™';
 function client() {
   const h = setup();
   async function visit(
@@ -81,7 +81,7 @@ it.each([
   ['/', 'Notify me'],
   ['/privacy', '8 weeks'],
   ['/terms', 'Reply STOP'],
-  ['/unsubscribe', 'personal unsubscribe link'],
+  ['/unsubscribe', 'Every Neutonic Japan Alert email has an Unsubscribe link at the bottom'],
   ['/c/test', 'Confirm my alerts'],
   ['/u/test', 'Keep alerts'],
   ['/f/test/item', 'Report this alert'],

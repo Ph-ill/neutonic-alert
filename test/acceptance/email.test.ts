@@ -7,7 +7,7 @@ import { alerts, override } from './delivery-support.js';
 import { amazon, sample, setup, yahoo } from './support.js';
 
 const footer = (token: string, address = '') =>
-  `Unsubscribe: ${site}/u/${token}\nReply unsubscribe is unsupported.\n${address}\nUnofficial fan alert page, not affiliated with Neutonic`;
+  `Unsubscribe: ${site}/u/${token}\nReplying won't unsubscribe you. Use the Unsubscribe link above.\n${address}\npootonic™`;
 
 function check(message: EmailMessage) {
   const $ = load(message.html);
@@ -37,8 +37,8 @@ function check(message: EmailMessage) {
     });
     expect($('a').last().attr('href')).toBe(message.unsubscribeUrl);
     expect($('a').last().text()).toBe('Unsubscribe');
-    expect($('body').text()).toContain('Reply unsubscribe is unsupported.');
-    expect($('body').text()).toContain('Unofficial fan alert page, not affiliated with Neutonic');
+    expect($('body').text()).toContain("Replying won't unsubscribe you. Use the Unsubscribe link above.");
+    expect($('body').text()).toContain('pootonic™');
   }
   return $;
 }

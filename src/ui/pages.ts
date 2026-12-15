@@ -64,7 +64,7 @@ ${body}</div>${displayCans ? cans : ''}</main>
     admin
       ? 'Admin only'
       : `<nav><a href="/unsubscribe">Unsubscribe</a> | <a href="/privacy">Privacy</a></nav>
-<span>Unofficial fan alert page, not affiliated with Neutonic</span>`
+<span>pootonic™</span>`
   }</footer></body></html>`;
 }
 
@@ -147,7 +147,7 @@ export const unsubscribed = () =>
 export const instructions = () =>
   page(
     'Unsubscribe',
-    `<p>Use the personal unsubscribe link in any stock alert to stop alerts and delete your contact details.</p>${home}`,
+    `<p>Every Neutonic Japan Alert email has an Unsubscribe link at the bottom. Click it, then press Unsubscribe on the page that opens. We'll stop your alerts and delete your email address straight away.</p><p>Can't find one? Search your inbox for "Neutonic Japan Alert".</p>${home}`,
     'leave',
   );
 export function flag(product?: { retailer: string; page_json: string }) {
