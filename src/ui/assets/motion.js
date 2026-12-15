@@ -97,7 +97,7 @@ function setupLanding() {
   const small = window.matchMedia('(max-width: 640px)');
   const ambient = layer('ambient');
   const burst = layer('burst');
-  const colours = ['#db7085', '#e39526', '#228bba', '#da9b82', '#0fb0c3', '#aec377'];
+  const emojis = [...'🍬🍭🍓🍋🍇🍑🍒🫐🍉🥭🥤⚡🌸🗾🗻🍡🍥🎌👀🔔📬📦🛒✨🎉💖'];
   for (const group of document.querySelectorAll('h1, .cans')) {
     observer.observe(group);
     group.querySelectorAll('b, .can').forEach((item, i) => {
@@ -113,17 +113,58 @@ function setupLanding() {
     return el;
   }
 
-  function charm(parent, i, left, top) {
+  function randomEmoji() {
+    return emojis[Math.floor(Math.random() * emojis.length)];
+  }
+
+  function charm(left, top) {
     const el = document.createElement('span');
-    el.textContent = '♥✦★'[i % 3];
-    el.style.color = colours[i % colours.length];
     el.style.left = left;
     el.style.top = top;
-    parent.append(el);
     return el;
   }
 
+  // Keep drift on the compositor. In Chromium even listening for animationiteration
+  // causes frequent style recalculation. Wake only at the next invisible boundary.
+  const floats = [];
+  const size = 32;
+  let timer;
+  function refresh() {
+    if (document.hidden || !floats.length) return;
+    const now = window.performance.now();
+    let next = Infinity;
+    for (const lane of floats) {
+      if (now >= lane.next) {
+        lane.next = now + lane.duration - (now - lane.next) % lane.duration;
+        lane.ctx.clearRect(0, 0, size, size);
+        lane.ctx.fillText(randomEmoji(), size / 2, size / 2);
+      }
+      next = Math.min(next, lane.next - now);
+    }
+    timer = window.setTimeout(refresh, Math.ceil(next));
+  }
+
+  // Read CSS timing only at startup and on resume. Reading it on every swap
+  // forces a style update even when the animation is already composited.
+  function sync() {
+    window.clearTimeout(timer);
+    for (const pop of burst.getAnimations({ subtree: true })) {
+      if (document.hidden) pop.pause();
+      else pop.play();
+    }
+    if (document.hidden) return;
+    const now = window.performance.now();
+    for (const lane of floats) {
+      const { duration, localTime, delay } = lane.animation.effect.getComputedTiming();
+      lane.duration = duration;
+      lane.next = now + duration - (localTime - delay) % duration;
+    }
+    refresh();
+  }
+
   function populate() {
+    window.clearTimeout(timer);
+    floats.length = 0;
     ambient.remove();
     burst.remove();
     ambient.replaceChildren();
@@ -132,26 +173,54 @@ function setupLanding() {
       for (const target of document.querySelectorAll('.pressed')) target.classList.remove('pressed');
       return;
     }
+    ambient.classList.toggle('paused', document.hidden);
     document.body.append(ambient, burst);
+    const scale = window.devicePixelRatio;
     const lanes = [[7, 35], [88, 45], [13, 72], [82, 88], [4, 99], [92, 67],
       [26, 61], [73, 52], [17, 56], [80, 65], [31, 83], [64, 85]];
     lanes.slice(0, small.matches ? 6 : 12).forEach(([left, top], i) => {
-      const el = charm(ambient, i, left + '%', top + '%');
+      const el = charm(left + '%', top + '%');
       el.style.animationDelay = `${-i * 1.37}s`;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size * scale;
+      el.append(canvas);
+      ambient.append(el);
     });
+    for (const el of ambient.children) {
+      // A detached drawing surface avoids style recalculation on fillText.
+      const canvas = el.firstChild;
+      const surface = canvas.transferControlToOffscreen?.() ?? canvas;
+      const ctx = surface.getContext('2d');
+      ctx.scale(scale, scale);
+      const style = window.getComputedStyle(el);
+      ctx.font = style.fontSize + ' ' + style.fontFamily;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(randomEmoji(), size / 2, size / 2);
+      const [animation] = el.getAnimations();
+      if (animation) floats.push({ animation, ctx });
+    }
+    sync();
   }
 
   function press(event) {
-    if (reduced.matches || !event.isPrimary || event.button !== 0) return;
+    if (document.hidden || reduced.matches || !event.isPrimary || event.button !== 0) return;
     const target = event.target.closest('h1 b, .animated.eye, .can, button, .button');
     target?.classList.add('pressed');
     burst.replaceChildren();
     const count = small.matches ? 5 : 8;
     for (let i = 0; i < count; i++) {
-      const el = charm(burst, i, event.clientX + 'px', event.clientY + 'px');
+      const el = charm(event.clientX + 'px', event.clientY + 'px');
+      el.textContent = randomEmoji();
       const angle = (i / count) * Math.PI * 2;
       const end = `translate(${65 * Math.cos(angle)}px, ${55 * Math.sin(angle) - 25}px)`;
-      el.style.setProperty('--flight', end);
+      const pop = el.animate([
+        { transform: 'translate(-50%, -50%) scale(0.3)', opacity: 1, easing: 'ease-out' },
+        { transform: end + ' scale(1.1)', opacity: 1, offset: 0.55, easing: 'ease-out' },
+        { transform: end + ' translateY(-22px) scale(0.45)', opacity: 0 },
+      ], { duration: 650, fill: 'forwards' });
+      pop.onfinish = () => el.remove();
+      burst.append(el);
     }
   }
 
@@ -159,7 +228,7 @@ function setupLanding() {
   small.addEventListener('change', populate);
   reduced.addEventListener('change', populate);
   document.addEventListener('pointerdown', press);
-  burst.addEventListener('animationend', (event) => event.target.remove());
+  document.addEventListener('visibilitychange', sync);
   document.addEventListener('animationend', (event) => {
     if (event.animationName !== 'squish') return;
     event.target.classList.remove('pressed');

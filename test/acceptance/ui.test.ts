@@ -469,7 +469,11 @@ it(
         expect(await animation('.contact-heading .blink')).toBe('blink');
         expect(await animation('h1 b >> nth=0')).toBe('ripple');
         expect(await animation('.can0')).toBe('sway');
-        expect(await page.locator('.ambient span').count()).toBe(width < 640 ? 6 : 12);
+        const particles = page.locator('.ambient span');
+        expect(await particles.count()).toBe(width < 640 ? 6 : 12);
+        expect(await particles.evaluateAll((lanes) => lanes.every((el) =>
+          el.querySelector('canvas') && getComputedStyle(el).animationIterationCount === 'infinite'
+        ))).toBe(true);
         expect(await page.locator('.cans .eye').count()).toBe(6);
         expect(await page.locator('h1 b').first().evaluate((el) => getComputedStyle(el).filter)).toBe('none');
         const blinkState = () => page.locator('.contact-heading .blink')

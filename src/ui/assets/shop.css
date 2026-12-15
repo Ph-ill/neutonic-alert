@@ -902,11 +902,6 @@ dialog input {
   5% { transform: var(--tilt) translateY(-11%) scale(0.96, 1.06); }
   8% { transform: var(--tilt) scale(1.04, 0.96); }
 }
-@keyframes pop {
-  0% { transform: translate(-50%, -50%) scale(0.3); opacity: 1; }
-  55% { transform: var(--flight) scale(1.1); opacity: 1; }
-  100% { transform: var(--flight) translateY(-22px) scale(0.45); opacity: 0; }
-}
 @keyframes drift {
   0% { transform: translateY(0) rotate(-16deg) scale(0.55); opacity: 0; }
   25%, 72% { opacity: 1; }
@@ -941,14 +936,16 @@ dialog input {
   }
   .confetti span {
     position: absolute;
-    font: bold clamp(18px, 2vw, 30px)/1 sans-serif;
-    -webkit-text-stroke: 1px #fff7dc;
-  }
-  .burst span {
-    animation: pop 0.65s ease-out forwards;
+    font: 22px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   }
   .confetti.ambient span {
     animation: drift 6s ease-in-out infinite;
+  }
+  .ambient canvas {
+    display: block;
+    width: 32px;
+    height: 32px;
+    margin: -5px -2px;
   }
   .landing .paused :is(b, .can, span) {
     animation-play-state: paused;
