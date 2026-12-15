@@ -1,4 +1,4 @@
-import { eye, eyeDefs } from './eye.js';
+import { animatedEye, eye, eyeDefs } from './eye.js';
 import type { Config } from '../config.js';
 import type { ReportPage } from '../core/contracts.js';
 
@@ -15,10 +15,13 @@ function heading(title: string) {
   let i = 0;
   const letters = title
     .split(' ')
-    .map(
-      (word) =>
-        '<span>' + [...word].map((c) => `<b class="c${i++ % 8}">${escape(c)}</b>`).join('') + '</span>',
-    )
+    .map((word) => {
+      const glyphs = [...word].map((c) => {
+        const letter = escape(c);
+        return `<b class="c${i++ % 8}" data-letter="${letter}">${letter}</b>`;
+      });
+      return '<span>' + glyphs.join('') + '</span>';
+    })
     .join(' ');
   return `<h1 aria-label="${escape(title)}"><span aria-hidden="true">${letters}</span></h1>`;
 }
@@ -37,18 +40,21 @@ function can(name: string, index: number) {
 }
 const cans = `<div class="cans">${flavours.map(can).join('')}</div>`;
 export function page(title: string, body: string, style = '', displayCans = false) {
-  const expressive = style.includes('success') || style.includes('slow');
+  const slow = style.includes('slow');
+  const panelEye = slow ? animatedEye : style.includes('success') ? eye : '';
+  const movingEye = slow || style.includes('landing');
   const admin = style.includes('admin');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>${escape(title)} | Neutonic Japan</title>
 <link rel="preload" as="font" type="font/woff2" href="/assets/fredoka-latin-700-normal.woff2" crossorigin>
-<link rel="stylesheet" href="/assets/shop.css">
+<link rel="stylesheet" href="/assets/shop.css?v=2">
+${movingEye ? '<script defer src="/assets/motion.js"></script>' : ''}
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
-${displayCans || expressive || style.includes('landing') ? eyeDefs : ''}
-<main><div class="panel">${expressive ? eye : ''}${heading(title)}
+${displayCans || panelEye || movingEye ? eyeDefs : ''}
+<main><div class="panel">${panelEye}${heading(title)}
 ${admin ? '<noscript><p>Review actions require the admin script. Enable JavaScript and reload this page.</p></noscript>' : ''}
 ${body}</div>${displayCans ? cans : ''}</main>
 <footer>${
@@ -69,7 +75,7 @@ export function landing(config: Config, error = '', contact = '') {
     'Neutonic is back in Japan?',
     `
   <form action="/api/signup" method="post">
-    <div class="contact-heading">${eye}<div><span>Stock alerts</span>
+    <div class="contact-heading">${animatedEye}<div><span>Stock alerts</span>
     <label for="contact">${sms ? 'Email or phone number' : 'Email address'}</label></div></div>
     <input id="contact" name="contact" required maxlength="254" placeholder="you@example.com"
       ${sms ? 'autocomplete="username"' : 'autocomplete="email" inputmode="email"'} autocapitalize="none" spellcheck="false"
@@ -81,10 +87,11 @@ export function landing(config: Config, error = '', contact = '') {
     <a href="/terms">SMS terms</a>`
         : ''
     }
-    <div class="cf-turnstile" data-sitekey="${escape(config.turnstileSiteKey)}" data-appearance="interaction-only" data-response-field-name="turnstileToken"></div>
+    <div class="cf-turnstile" data-sitekey="${escape(config.turnstileSiteKey)}" data-appearance="interaction-only" data-response-field-name="turnstileToken" data-callback="signupVerified"></div>
+    <p hidden role="alert" id="verification">Please complete verification. If it doesn’t load, reload the page.</p>
     <noscript>Enable JavaScript for verification.</noscript>
     <button>Notify me</button>
-  </form><script async defer src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>`,
+  </form><script src="/assets/signup.js"></script><script async defer src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>`,
     'landing' + (error ? ' error' : '') + (sms ? ' sms' : ''),
     !error && !sms,
   );
