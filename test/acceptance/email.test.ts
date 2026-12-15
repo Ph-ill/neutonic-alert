@@ -15,9 +15,26 @@ function check(message: EmailMessage) {
   expect($('title').text()).toBe(message.subject);
   expect($('img').attr('src')).toBe(site + '/assets/email-logo.png');
   expect($('img').attr('alt')).toBe('Neutonic Japan Alert');
+  const wordmark = $('img').eq(1);
+  expect(wordmark.attr()).toMatchObject({
+    src: site + '/assets/email-wordmark.png', alt: 'NEUTONIC', width: '340', height: '75',
+  });
+  expect(wordmark.css('display')).toBe('block');
+  expect(wordmark.css('max-width')).toBe('100%');
+  expect(wordmark.css('height')).toBe('auto');
+  $('.panel, .card').each((_, element) => {
+    expect($(element).css('border-bottom')).toMatch(/^[4-6]px solid #/);
+  });
   expect($('svg,script')).toHaveLength(0);
   expect($('a').map((_, a) => $(a).attr('href')).get()).toEqual(message.text.match(/https:\/\/\S+/g) ?? []);
   if (message.unsubscribeUrl) {
+    const buttons = $('td > a').parent();
+    expect(buttons).toHaveLength($('.card').length || 1);
+    buttons.each((_, button) => {
+      expect($(button).attr('bgcolor')).toBe('#166c9c');
+      expect($(button).css('background-image')).toContain('linear-gradient');
+      expect($(button).css('border-bottom')).toBe('5px solid #153e64');
+    });
     expect($('a').last().attr('href')).toBe(message.unsubscribeUrl);
     expect($('a').last().text()).toBe('Unsubscribe');
     expect($('body').text()).toContain('Reply unsubscribe is unsupported.');
@@ -26,11 +43,14 @@ function check(message: EmailMessage) {
   return $;
 }
 
-it('serves the double-resolution eye as PNG', async () => {
-  const res = await setup().app.inject('/assets/email-logo.png');
+it.each([
+  ['email-logo.png', 192, 192],
+  ['email-wordmark.png', 1025, 227],
+] as const)('serves %s as PNG', async (name, width, height) => {
+  const res = await setup().app.inject('/assets/' + name);
   expect(res.headers['content-type']).toBe('image/png');
   expect(res.rawPayload.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
-  expect([16, 20].map(offset => res.rawPayload.readUInt32BE(offset))).toEqual([192, 192]);
+  expect([16, 20].map(offset => res.rawPayload.readUInt32BE(offset))).toEqual([width, height]);
 });
 
 it('freezes both confirmation parts and the key across retries', async () => {
