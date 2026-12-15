@@ -85,7 +85,8 @@ h1 b {
     -1px 0.03em var(--edge), 1px 0.03em var(--edge),
     -1px 0.06em var(--edge), 1px 0.06em var(--edge),
     0.015em 0.08em 0.09em #411a1866, 0.015em 0.13em 0.09em #411a18ad;
-  transform: rotate(var(--angle, -4deg)) scaleY(1.13);
+  --tilt: rotate(var(--angle, -4deg)) scaleY(1.13);
+  transform: var(--tilt);
 }
 /* Paint the grain and gradient above the shadows so the face stays bright. */
 h1 b::after {
@@ -350,7 +351,7 @@ footer span {
   position: relative;
   aspect-ratio: 1;
 }
-.animated.eye :is(svg, .blink, .lids) {
+.animated.eye :is(svg, .blink, .lids, .gaze) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -882,7 +883,73 @@ dialog input {
   20%, 40% { transform: translate(-14%, 2%); }
   60%, 80% { transform: translate(14%, -3%); }
 }
+@keyframes squish {
+  0%, 100% { transform: var(--tilt, scale(1)); }
+  25% { transform: var(--tilt, scale(1)) scale(1.18, 0.72); }
+  50% { transform: var(--tilt, scale(1)) scale(0.88, 1.16); }
+  75% { transform: var(--tilt, scale(1)) scale(1.06, 0.94); }
+}
+@keyframes sway {
+  0%, 100% { transform: var(--tilt, translateY(0)) rotate(-1.6deg); }
+  48% { transform: var(--tilt, translateY(0)) translateY(-3.8%) rotate(1.8deg); }
+}
+@keyframes ripple {
+  0%, 10%, 100% { transform: var(--tilt); }
+  2% { transform: var(--tilt) scale(1.06, 0.91); }
+  5% { transform: var(--tilt) translateY(-11%) scale(0.96, 1.06); }
+  8% { transform: var(--tilt) scale(1.04, 0.96); }
+}
+@keyframes pop {
+  0% { transform: translate(-50%, -50%) scale(0.3); opacity: 1; }
+  55% { transform: var(--flight) scale(1.1); opacity: 1; }
+  100% { transform: var(--flight) translateY(-22px) scale(0.45); opacity: 0; }
+}
+@keyframes drift {
+  0% { transform: translateY(0) rotate(-16deg) scale(0.55); opacity: 0; }
+  25%, 72% { opacity: 1; }
+  48% { transform: translate(12px, -11svh) rotate(14deg) scale(1.15); opacity: 0.55; }
+  100% { transform: translateY(-24svh) rotate(-8deg) scale(0.65); opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
+  .landing h1 b {
+    animation: ripple 7s var(--delay, 0s) ease-in-out infinite;
+  }
+  .landing .can {
+    animation: sway 3.6s var(--delay, 0s) ease-in-out infinite;
+  }
+  .landing .pressed {
+    animation: squish 0.48s ease-in-out;
+  }
+  .landing {
+    isolation: isolate;
+  }
+  .confetti {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .confetti.burst {
+    z-index: 1;
+  }
+  .confetti span {
+    position: absolute;
+    font: bold clamp(18px, 2vw, 30px)/1 sans-serif;
+    -webkit-text-stroke: 1px #fff7dc;
+  }
+  .burst span {
+    animation: pop 0.65s ease-out forwards;
+  }
+  .confetti.ambient span {
+    animation: drift 6s ease-in-out infinite;
+  }
+  .landing .paused :is(b, .can, span) {
+    animation-play-state: paused;
+  }
+  .contact-heading .pupil {
+    transition: transform 0.24s ease-out;
+  }
   .contact-heading .blink, .slow .blink {
     transform-origin: 50% 51%;
     animation: blink 4.8s infinite;
@@ -935,19 +1002,19 @@ dialog input {
   .dizzy {
     animation: bob 2s ease-in-out 2;
   }
-  .can:nth-child(2) {
+  :where(.can):nth-child(2) {
     animation-delay: 0.1s;
   }
-  .can:nth-child(3) {
+  :where(.can):nth-child(3) {
     animation-delay: 0.2s;
   }
-  .can:nth-child(4) {
+  :where(.can):nth-child(4) {
     animation-delay: 0.3s;
   }
-  .can:nth-child(5) {
+  :where(.can):nth-child(5) {
     animation-delay: 0.4s;
   }
-  .can:nth-child(6) {
+  :where(.can):nth-child(6) {
     animation-delay: 0.5s;
   }
   h1 b {
@@ -959,15 +1026,18 @@ dialog input {
   h1 b {
     transition: transform 0.2s cubic-bezier(0.3, 1.8, 0.6, 1);
   }
-  :is(button, .button):hover {
-    transform: translateY(-3px) scale(1.04, 0.96);
+  @media (hover: hover) {
+    :is(button, .button):hover {
+      transform: translateY(-3px) scale(1.04, 0.96);
+    }
+    .can:hover,
+    h1 b:hover {
+      --tilt: translateY(-8%) rotate(7deg) scale(1.12);
+      transform: var(--tilt);
+    }
   }
   :is(button, .button):active {
     transform: translateY(4px) scale(1.08, 0.85);
-  }
-  .can:hover,
-  h1 b:hover {
-    transform: translateY(-8%) rotate(7deg) scale(1.12);
   }
 }
 @media (prefers-reduced-motion: reduce) {

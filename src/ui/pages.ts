@@ -52,8 +52,8 @@ export function page(title: string, body: string, style = '', displayCans = fals
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
 <link rel="preload" as="font" type="font/woff2" href="/assets/fredoka-latin-700-normal.woff2" crossorigin>
-<link rel="stylesheet" href="/assets/shop.css?v=3">
-${movingEye ? '<script defer src="/assets/motion.js?v=2"></script>' : ''}
+<link rel="stylesheet" href="/assets/shop.css?v=4">
+${movingEye ? '<script defer src="/assets/motion.js?v=3"></script>' : ''}
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
 ${displayCans || panelEye || movingEye ? eyeDefs : ''}

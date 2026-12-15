@@ -6,11 +6,9 @@ let visible = false;
 let pointer;
 let idleTimer;
 let frame;
-let x = 0;
-let y = 0;
 
 function schedule() {
-  if (!frame && visible && !document.hidden && !reduced.matches && (pointer || x || y)) {
+  if (!frame && visible && !document.hidden && !reduced.matches && pupil) {
     frame = requestAnimationFrame(follow);
   }
 }
@@ -28,11 +26,7 @@ function follow() {
     targetX = dx * scale;
     targetY = dy * scale;
   }
-  const settled = Math.hypot(targetX - x, targetY - y) < 0.05;
-  x = settled ? targetX : x + (targetX - x) * 0.2;
-  y = settled ? targetY : y + (targetY - y) * 0.2;
-  pupil.style.transform = x || y ? `translate(${x}px, ${y}px)` : '';
-  if (!settled) schedule();
+  pupil.style.transform = pointer ? `translate(${targetX}%, ${targetY}%)` : '';
 }
 
 function track(event) {
@@ -49,22 +43,29 @@ function track(event) {
 }
 
 function updateMotion() {
-  const paused = document.hidden || !visible || reduced.matches;
-  eye.classList.toggle('paused', paused);
-  if (paused) {
+  visible = onscreen.has(eye);
+  const inactive = document.hidden || reduced.matches;
+  for (const group of document.querySelectorAll('.animated.eye, .landing h1, .landing .cans')) {
+    group.classList.toggle('paused', inactive || !onscreen.has(group));
+  }
+  document.querySelector('.ambient')?.classList.toggle('paused', inactive);
+  if (inactive || !visible) {
     cancelAnimationFrame(frame);
     frame = undefined;
     if (reduced.matches && pupil) {
       pointer = undefined;
-      x = y = 0;
       pupil.style.transform = '';
     }
   } else {
     schedule();
   }
 }
-const observer = new IntersectionObserver(([entry]) => {
-  visible = entry.isIntersecting;
+const onscreen = new Set();
+const observer = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting) onscreen.add(target);
+    else onscreen.delete(target);
+  }
   updateMotion();
 });
 observer.observe(eye);
@@ -75,4 +76,90 @@ if (pupil) {
   document.addEventListener('pointerdown', track);
   window.addEventListener('scroll', schedule);
   window.addEventListener('resize', schedule);
+  setupLanding();
+}
+
+function setupLanding() {
+  const small = window.matchMedia('(max-width: 640px)');
+  const ambient = layer('ambient');
+  const burst = layer('burst');
+  const colours = ['#db7085', '#e39526', '#228bba', '#da9b82', '#0fb0c3', '#aec377'];
+  for (const group of document.querySelectorAll('h1, .cans')) {
+    observer.observe(group);
+    group.querySelectorAll('b, .can').forEach((item, i) => {
+      const delay = item.matches('b') ? -6 + i * 0.09 : i * -0.58;
+      item.style.setProperty('--delay', delay + 's');
+    });
+  }
+
+  function layer(name) {
+    const el = document.createElement('div');
+    el.className = 'confetti ' + name;
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+
+  function charm(parent, i, left, top) {
+    const el = document.createElement('span');
+    el.textContent = '♥✦★'[i % 3];
+    el.style.color = colours[i % colours.length];
+    el.style.left = left;
+    el.style.top = top;
+    parent.append(el);
+    return el;
+  }
+
+  function populate() {
+    ambient.remove();
+    burst.remove();
+    ambient.replaceChildren();
+    burst.replaceChildren();
+    if (reduced.matches) {
+      for (const target of document.querySelectorAll('.pressed')) target.classList.remove('pressed');
+      return;
+    }
+    document.body.append(ambient, burst);
+    const lanes = [[7, 35], [88, 45], [13, 72], [82, 88], [4, 99], [92, 67],
+      [26, 61], [73, 52], [17, 56], [80, 65], [31, 83], [64, 85]];
+    lanes.slice(0, small.matches ? 6 : 12).forEach(([left, top], i) => {
+      const el = charm(ambient, i, left + '%', top + '%');
+      el.style.animationDelay = `${-i * 1.37}s`;
+    });
+  }
+
+  function press(event) {
+    if (reduced.matches || !event.isPrimary || event.button !== 0) return;
+    const target = event.target.closest('h1 b, .animated.eye, .can, button, .button');
+    target?.classList.add('pressed');
+    burst.replaceChildren();
+    const count = small.matches ? 5 : 8;
+    for (let i = 0; i < count; i++) {
+      const el = charm(burst, i, event.clientX + 'px', event.clientY + 'px');
+      const angle = (i / count) * Math.PI * 2;
+      const end = `translate(${65 * Math.cos(angle)}px, ${55 * Math.sin(angle) - 25}px)`;
+      el.style.setProperty('--flight', end);
+    }
+  }
+
+  populate();
+  small.addEventListener('change', populate);
+  reduced.addEventListener('change', populate);
+  document.addEventListener('pointerdown', press);
+  burst.addEventListener('animationend', (event) => event.target.remove());
+  document.addEventListener('animationend', (event) => {
+    if (event.animationName !== 'squish') return;
+    const target = event.target;
+    // Rejoin the stagger without running two transform animations on one layer.
+    const group = target.closest('h1, .cans');
+    const peer = group?.getAnimations({ subtree: true }).find(isIdle);
+    target.classList.remove('pressed');
+    if (peer) {
+      const loop = target.getAnimations().find(isIdle);
+      if (loop) loop.currentTime = peer.currentTime;
+    }
+  });
+}
+
+function isIdle(animation) {
+  return animation.animationName === 'ripple' || animation.animationName === 'sway';
 }
