@@ -48,9 +48,12 @@ export function page(title: string, body: string, style = '', displayCans = fals
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>${escape(title)} | Neutonic Japan</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
 <link rel="preload" as="font" type="font/woff2" href="/assets/fredoka-latin-700-normal.woff2" crossorigin>
-<link rel="stylesheet" href="/assets/shop.css?v=2">
-${movingEye ? '<script defer src="/assets/motion.js"></script>' : ''}
+<link rel="stylesheet" href="/assets/shop.css?v=3">
+${movingEye ? '<script defer src="/assets/motion.js?v=2"></script>' : ''}
 ${admin ? '<script defer src="/assets/admin.js"></script>' : ''}
 </head><body class="${style}">
 ${displayCans || panelEye || movingEye ? eyeDefs : ''}
@@ -61,7 +64,7 @@ ${body}</div>${displayCans ? cans : ''}</main>
     admin
       ? 'Admin only'
       : `<nav><a href="/unsubscribe">Unsubscribe</a> | <a href="/privacy">Privacy</a></nav>
-<span>Unofficial fan alert page, not affiliated with Neutonic</span>`
+<span>pootonic™</span>`
   }</footer></body></html>`;
 }
 
@@ -144,7 +147,7 @@ export const unsubscribed = () =>
 export const instructions = () =>
   page(
     'Unsubscribe',
-    `<p>Use the personal unsubscribe link in any stock alert to stop alerts and delete your contact details.</p>${home}`,
+    `<p>Every Neutonic Japan Alert email has an Unsubscribe link at the bottom. Click it, then press Unsubscribe on the page that opens. We'll stop your alerts and delete your email address straight away.</p><p>Can't find one? Search your inbox for "Neutonic Japan Alert".</p>${home}`,
     'leave',
   );
 export function flag(product?: { retailer: string; page_json: string }) {

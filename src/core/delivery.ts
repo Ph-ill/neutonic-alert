@@ -356,8 +356,8 @@ function prepare(d: D, id: string) {
       ? (sms ? 'Confirmation code: ' + payload.secret : 'Confirm my alerts\n' + confirmation)
       : products.map(p => publicText(p) + '\nReport wrong alert: ' + p.report).join('\n\n');
     const notice = sms ? 'Reply STOP'
-      : 'Reply unsubscribe is unsupported.\n' + d.config.postalAddress +
-        '\nUnofficial fan alert page, not affiliated with Neutonic';
+      : 'Replying won\'t unsubscribe you. Use the Unsubscribe link above.\n' + d.config.postalAddress +
+        '\npootonic™';
     message = {
       text: body + '\nUnsubscribe: ' + url + '\n' + notice,
       ...(!sms && { html: subscriberHtml(confirm ? confirmation : products, url, notice) }),

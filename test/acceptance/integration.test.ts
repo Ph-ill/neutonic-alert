@@ -398,7 +398,7 @@ it('req 11 email content', async () => {
   await make().submit();
   await flush();
   const msg = d.email.messages.at(-1)!;
-  for (const value of ['amazon.co.jp', 'ピーチ', '5000 JPY', '12 cans', 'PO Box 1', 'Reply unsubscribe', token])
+  for (const value of ['amazon.co.jp', 'ピーチ', '5000 JPY', '12 cans', 'PO Box 1', "Replying won't unsubscribe", token])
     expect(msg.text).toContain(value);
   expect(d.telegram.messages[0]).toContain('5000 JPY');
   expect(d.telegram.messages[0]).not.toContain(token);

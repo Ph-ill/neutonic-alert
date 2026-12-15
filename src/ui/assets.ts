@@ -7,6 +7,7 @@ const types: Record<string, string> = {
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
   '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
@@ -16,8 +17,12 @@ export function assets(app: FastifyInstance) {
     const type = types[extname(name)];
     if (!type) continue;
     const file = readFileSync(new URL(name, dir));
-    app.get('/assets/' + name, (_r, res) =>
-      res.header('Cache-Control', 'public, max-age=3600').type(type).send(file),
-    );
+    const paths = ['/assets/' + name];
+    if (name === 'favicon.ico') paths.push('/favicon.ico');
+    for (const path of paths) {
+      app.get(path, (_r, res) =>
+        res.header('Cache-Control', 'public, max-age=3600').type(type).send(file),
+      );
+    }
   }
 }
