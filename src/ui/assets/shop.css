@@ -941,14 +941,14 @@ dialog input {
   }
   .confetti span {
     position: absolute;
-    font: bold clamp(18px, 2vw, 30px)/1 sans-serif;
-    -webkit-text-stroke: 1px #fff7dc;
+    font: 22px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    will-change: transform, opacity;
   }
   .burst span {
     animation: pop 0.65s ease-out forwards;
   }
   .confetti.ambient span {
-    animation: drift 6s ease-in-out infinite;
+    animation: drift 6s ease-in-out forwards;
   }
   .landing .paused :is(b, .can, span) {
     animation-play-state: paused;

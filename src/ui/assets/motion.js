@@ -97,7 +97,7 @@ function setupLanding() {
   const small = window.matchMedia('(max-width: 640px)');
   const ambient = layer('ambient');
   const burst = layer('burst');
-  const colours = ['#db7085', '#e39526', '#228bba', '#da9b82', '#0fb0c3', '#aec377'];
+  const emojis = [...'🍬🍭🍓🍋🍇🍑🍒🫐🍉🥭🥤⚡🌸🗾🗻🍡🍥🎌👀🔔📬📦🛒✨🎉💖'];
   for (const group of document.querySelectorAll('h1, .cans')) {
     observer.observe(group);
     group.querySelectorAll('b, .can').forEach((item, i) => {
@@ -113,10 +113,13 @@ function setupLanding() {
     return el;
   }
 
-  function charm(parent, i, left, top) {
+  function randomEmoji() {
+    return emojis[Math.floor(Math.random() * emojis.length)];
+  }
+
+  function charm(parent, left, top) {
     const el = document.createElement('span');
-    el.textContent = '♥✦★'[i % 3];
-    el.style.color = colours[i % colours.length];
+    el.textContent = randomEmoji();
     el.style.left = left;
     el.style.top = top;
     parent.append(el);
@@ -136,8 +139,8 @@ function setupLanding() {
     const lanes = [[7, 35], [88, 45], [13, 72], [82, 88], [4, 99], [92, 67],
       [26, 61], [73, 52], [17, 56], [80, 65], [31, 83], [64, 85]];
     lanes.slice(0, small.matches ? 6 : 12).forEach(([left, top], i) => {
-      const el = charm(ambient, i, left + '%', top + '%');
-      el.style.animationDelay = `${-i * 1.37}s`;
+      const el = charm(ambient, left + '%', top + '%');
+      el.style.animationDelay = `${(-i * 1.37) % 6}s`;
     });
   }
 
@@ -148,7 +151,7 @@ function setupLanding() {
     burst.replaceChildren();
     const count = small.matches ? 5 : 8;
     for (let i = 0; i < count; i++) {
-      const el = charm(burst, i, event.clientX + 'px', event.clientY + 'px');
+      const el = charm(burst, event.clientX + 'px', event.clientY + 'px');
       const angle = (i / count) * Math.PI * 2;
       const end = `translate(${65 * Math.cos(angle)}px, ${55 * Math.sin(angle) - 25}px)`;
       el.style.setProperty('--flight', end);
@@ -159,6 +162,14 @@ function setupLanding() {
   small.addEventListener('change', populate);
   reduced.addEventListener('change', populate);
   document.addEventListener('pointerdown', press);
+  // Listening for animationiteration makes Chromium recalculate styles during the drift.
+  // Restart each lane at the end instead, with the stagger only on its first float.
+  ambient.addEventListener('animationend', ({ target }) => {
+    const next = target.cloneNode(false);
+    next.style.animationDelay = '';
+    next.textContent = randomEmoji();
+    target.replaceWith(next);
+  });
   burst.addEventListener('animationend', (event) => event.target.remove());
   document.addEventListener('animationend', (event) => {
     if (event.animationName !== 'squish') return;
