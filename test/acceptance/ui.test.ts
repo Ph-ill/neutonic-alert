@@ -1,5 +1,6 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import { load } from 'cheerio';
 import { expect, it, vi } from 'vitest';
 import { sample, setup } from './support.js';
 
@@ -203,6 +204,27 @@ it('rejects form-encoded admin actions even with valid access', async () => {
   expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
   expect(res.headers['x-frame-options']).toBe('DENY');
 });
+it('serves the eye icons and links them from public and admin pages', async () => {
+  const h = client();
+  const { auth } = await adminFixture(h);
+  for (const url of [
+    '/favicon.ico', '/assets/favicon.ico', '/assets/favicon-32.png',
+    '/assets/apple-touch-icon.png', '/assets/icon-192.png', '/assets/icon-512.png',
+  ]) {
+    const res = await h.app.inject(url);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe(url.endsWith('.ico') ? 'image/x-icon' : 'image/png');
+  }
+  for (const url of ['/', '/inbox', '/admin']) {
+    const res = await h.app.inject({ url, headers: url === '/admin' ? { ...headers, ...auth } : headers });
+    expect(res.statusCode).toBe(200);
+    const $ = load(res.body);
+    expect($('head link[rel="icon"][href="/favicon.ico"]')).toHaveLength(1);
+    expect($('head link[rel="icon"][href="/assets/favicon-32.png"]')).toHaveLength(1);
+    expect($('head link[rel="apple-touch-icon"][href="/assets/apple-touch-icon.png"]')).toHaveLength(1);
+  }
+});
+
 it('limits animations to users who allow motion', async () => {
   const css = (await setup().app.inject({ url: '/assets/shop.css' })).body;
   expect(css).toMatch(/prefers-reduced-motion:\s*no-preference/);
@@ -453,11 +475,17 @@ it(
         await offscreen.evaluate((el) => { el.textContent = ''; });
         await expect.poll(blinkState).toBe('running');
         await page.locator('#contact').focus();
-        const gaze = page.locator('.contact-heading .gaze');
-        const transform = () => gaze.evaluate((el) => getComputedStyle(el).transform);
-        await expect.poll(transform).not.toBe('none');
+        const pupil = page.locator('.contact-heading .pupil');
+        const offsetX = () => pupil.evaluate((el) => {
+          const transform = getComputedStyle(el).transform;
+          return transform === 'none' ? 0 : new DOMMatrix(transform).e;
+        });
+        await page.mouse.move(1, 1);
+        await expect.poll(offsetX).toBeLessThan(0);
+        await page.mouse.move(width - 1, 1);
+        await expect.poll(offsetX).toBeGreaterThan(0);
         await page.emulateMedia({ reducedMotion: 'reduce' });
-        expect(await transform()).toBe('none');
+        await expect.poll(offsetX).toBe(0);
         expect(await animation('.contact-heading .blink')).toBe('none');
         await page.close();
       }

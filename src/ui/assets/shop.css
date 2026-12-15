@@ -377,7 +377,6 @@ svg.eye,
   gap: 0.32em;
   width: 100%;
 }
-.contact-heading > div,
 section h2 {
   border-bottom: 3px solid;
   border-image: linear-gradient(90deg, #925254, white, #97889b, #fff8dc, #905951) 1;
@@ -891,12 +890,6 @@ dialog input {
   .eye.paused .blink,
   .eye.paused .gaze {
     animation-play-state: paused;
-  }
-  .contact-heading .gaze {
-    transition: transform 0.22s ease-out;
-  }
-  form:has(#contact:focus) .gaze {
-    transform: translate(10%, 9%);
   }
   .slow .gaze {
     animation: glance 3s infinite;
