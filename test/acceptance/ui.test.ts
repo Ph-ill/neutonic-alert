@@ -29,7 +29,25 @@ function client() {
     if (!url.startsWith('/admin')) expect(res.body).toContain(footer);
     return res.body;
   }
-  return { ...h, visit };
+  async function signupPage(data: Record<string, string>, location: string, expected: string, status = 200) {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/signup',
+      headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams(data).toString(),
+    });
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toBe(location);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const cookie = String(res.headers['set-cookie'] ?? '');
+    if (location === '/inbox') expect(cookie).toBe('');
+    else {
+      expect(cookie).toContain('HttpOnly; Secure; SameSite=Lax');
+      expect(cookie).not.toContain(data.contact);
+    }
+    return visit(location, expected, status, undefined, { cookie: cookie.split(';')[0] });
+  }
+  return { ...h, visit, signupPage };
 }
 async function adminFixture(h: ReturnType<typeof client>) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -69,21 +87,47 @@ it.each([
 ])('renders %s with notices and private headers', async (url, content) => {
   await client().visit(url, content);
 });
+it('redirects GET signup to the landing page', async () => {
+  const res = await setup().app.inject({ url: '/api/signup' });
+  expect(res.statusCode).toBe(303);
+  expect(res.headers.location).toBe('/');
+});
+
+it('restores the contact once after failed verification and ignores expired or invalid cookies', async () => {
+  const h = client();
+  h.d.turnstile.valid = false;
+  const res = await h.app.inject({
+    method: 'POST', url: '/api/signup', headers, payload: { contact: 'a@example.test' },
+  });
+  expect(res.statusCode).toBe(303);
+  expect(res.headers.location).toBe('/');
+  const cookie = String(res.headers['set-cookie']).split(';')[0]!;
+  const read = (value: string) => h.app.inject({ url: '/', headers: { cookie: value } });
+  const page = await read(cookie);
+  expect(page.body).toContain('Verification failed');
+  expect(page.body).toContain('value="a@example.test"');
+  expect(page.headers['set-cookie']).toContain('Max-Age=0');
+  expect((await read(cookie + 'xxxx')).body).not.toContain('a@example.test');
+  h.advance(61000);
+  expect((await read(cookie)).body).not.toContain('a@example.test');
+});
+
 it('uses Turnstile before validation, escapes errors and rate limits HTML', async () => {
-  const { visit, d } = client();
+  const { visit, d, signupPage } = client();
   expect(await visit('/', 'test-public-site-key')).not.toContain(d.config.turnstileSecretKey);
   const data = { contact: '"><script>alert(1)</script>', turnstileToken: 'test' };
   d.turnstile.valid = false;
-  await visit('/api/signup', 'Verification failed', 400, data);
+  const body = await signupPage(data, '/', 'Verification failed');
+  expect(body).toContain('value="&quot;&gt;&lt;script&gt;');
   expect(d.turnstile.calls[0]?.token).toBe('test');
   d.turnstile.valid = true;
   for (let i = 0; i < 4; i++)
-    expect(await visit('/api/signup', 'Enter a valid email', 400, data)).not.toContain(data.contact);
-  await visit('/api/signup', 'Too many tries', 429, data);
+    expect(await signupPage(data, '/', 'Enter a valid email')).not.toContain(data.contact);
+  await signupPage(data, '/', 'Too many tries', 429);
 });
 it('gives identical HTML for all signup states and retains the default JSON', async () => {
   const h = client();
-  const signup = () => h.visit('/api/signup', 'Check your inbox', 202, { contact: 'a@example.test' });
+  const signup = () => h.signupPage({ contact: 'a@example.test' }, '/inbox', 'Check your inbox');
   const first = await signup();
   await h.flush();
   expect(await signup()).toBe(first);
@@ -94,13 +138,14 @@ it('gives identical HTML for all signup states and retains the default JSON', as
   expect(h.count('subscribers', "status='confirmed'")).toBe(1);
 });
 it('shows SMS consent and enter-code only for enabled phone signups', async () => {
-  const { d, visit } = client();
+  const { d, visit, signupPage } = client();
   expect(await visit('/', 'Email address')).not.toContain('SMS terms');
   d.config.smsEnabled = true;
   await visit('/', 'SMS terms');
   const contact = '+18005550123';
-  await visit('/api/signup', 'agree to SMS', 400, { contact });
-  await visit('/api/signup', '6-digit code', 202, { contact, consent: 'yes' });
+  await signupPage({ contact }, '/', 'agree to SMS');
+  const code = await signupPage({ contact, consent: 'yes' }, '/enter-code', '6-digit code');
+  expect(code).toContain(`value="${contact}"`);
   await visit('/api/confirm-code', 'If your code is valid', 200, { contact, code: '123456' });
 });
 it('hides the product card for a pending subscriber', async () => {
@@ -189,6 +234,18 @@ it(
     if (out) await mkdir(out, { recursive: true });
     const browser = await chromium.launch();
     try {
+      const native = client();
+      native.d.turnstile.valid = false;
+      const baseURL = await native.app.listen({ host: '127.0.0.1', port: 0 });
+      const plain = await browser.newPage({ baseURL, javaScriptEnabled: false });
+      await plain.goto('/');
+      await plain.fill('#contact', 'native@example.test');
+      await plain.click('button');
+      await plain.getByText('Verification failed', { exact: false }).waitFor();
+      expect(plain.url()).toBe(baseURL + '/');
+      expect(await plain.inputValue('#contact')).toBe('native@example.test');
+      await plain.close();
+
       for (const width of [1280, 360, 430]) {
         const h = client();
         const { auth, id } = await adminFixture(h);
@@ -208,6 +265,20 @@ it(
             return route.abort();
           return route.continue({ headers: { ...route.request().headers(), ...auth } });
         });
+        await page.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({
+          contentType: 'text/javascript',
+          body: `
+            const widget = document.querySelector('.cf-turnstile');
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = widget.dataset.responseFieldName;
+            widget.append(field);
+            widget.addEventListener('verify', () => {
+              field.value = 'test';
+              window[widget.dataset.callback]();
+            });
+          `,
+        }));
         const go = (url: string) => page.goto(url);
         async function shot(name: string) {
           await page.evaluate(() => document.fonts.ready);
@@ -246,6 +317,7 @@ it(
           await go('/');
           await page.locator('#contact').fill(contact);
           if (h.d.config.smsEnabled) await page.check('[name=consent]');
+          await page.locator('.cf-turnstile').dispatchEvent('verify');
           await submit('Notify me');
         }
         await go('/');
@@ -302,7 +374,17 @@ it(
           expect(rect!.y + rect!.height).toBeLessThanOrEqual(320);
           await page.setViewportSize({ width, height: 640 });
         }
-        await signup('abc');
+        await page.locator('#contact').fill('abc');
+        await page.getByRole('button', { name: 'Notify me' }).click();
+        expect(await page.locator('#verification').isVisible()).toBe(true);
+        expect(h.d.turnstile.calls).toHaveLength(0);
+        await Promise.all([
+          page.waitForEvent('load'),
+          page.locator('.cf-turnstile').dispatchEvent('verify'),
+        ]);
+        expect(page.url()).toBe(baseURL + '/');
+        expect(await page.locator('#contact').inputValue()).toBe('abc');
+        await page.getByText('Enter a valid email', { exact: false }).waitFor();
         await shot('signup-error');
         await signup('a@example.test');
         await shot('check-inbox');
@@ -351,6 +433,9 @@ it(
         h.d.config.smsEnabled = false;
         for (let i = 0; i < 3; i++) await signup('abc');
         await page.getByText('Too many tries.', { exact: false }).waitFor();
+        expect(await page.locator('#contact').inputValue()).toBe('abc');
+        for (let i = 0; i < 30; i++) await h.app.inject({ url: '/u/test' });
+        await go('/u/test');
         await shot('error-429');
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         const animation = (selector: string) =>
@@ -360,6 +445,13 @@ it(
         expect(await page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
         expect(await animation('.contact-heading .blink')).toBe('blink');
         expect(await page.locator('.cans .eye').count()).toBe(6);
+        expect(await page.locator('h1 b').first().evaluate((el) => getComputedStyle(el).filter)).toBe('none');
+        const blinkState = () => page.locator('.contact-heading .blink')
+          .evaluate((el) => getComputedStyle(el).animationPlayState);
+        const offscreen = await page.addStyleTag({ content: '.contact-heading { transform: translateY(-200vh) }' });
+        await expect.poll(blinkState).toBe('paused');
+        await offscreen.evaluate((el) => { el.textContent = ''; });
+        await expect.poll(blinkState).toBe('running');
         await page.locator('#contact').focus();
         const gaze = page.locator('.contact-heading .gaze');
         const transform = () => gaze.evaluate((el) => getComputedStyle(el).transform);

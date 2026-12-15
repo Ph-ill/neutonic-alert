@@ -17,7 +17,7 @@ import {
   flagProduct,
 } from './core/admin.js';
 import { acceptReport, authenticateBot, botStatus, bounded, maxSnapshot, storeSnapshot } from './core/bot.js';
-import { fail, limit, result } from './core/shared.js';
+import { fail, limit, open, result, seal } from './core/shared.js';
 const header = (r: FastifyRequest, k: string) => String(r.headers[k] ?? '');
 const fields = (obj: unknown) => (obj ?? {}) as Record<string, string>;
 const str = (x: unknown) => (typeof x === 'string' ? x : '');
@@ -57,7 +57,39 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
     done(null, Object.fromEntries(new URLSearchParams(String(body)))),
   );
   assets(app);
-  app.get('/', (_r, res) => html(res, ui.landing(d.config)));
+  // Bind each encrypted cookie to its use. Never put contact details in a redirect URL.
+  type SignupState = { contact: string; message?: string; limited?: boolean };
+  type SignupCookie = 'signup' | 'sms';
+  function setSignupCookie(res: FastifyReply, name: SignupCookie, seconds: number, data?: SignupState) {
+    const value = data
+      ? seal(d, JSON.stringify({ name, expires: +d.now() + seconds * 1000, ...data })).toString('base64url')
+      : '';
+    res.header('Set-Cookie', `__Host-${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; Secure; SameSite=Lax`);
+  }
+  function signupCookie(r: FastifyRequest, name: SignupCookie): SignupState | undefined {
+    const prefix = '__Host-' + name + '=';
+    const cookie = r.headers.cookie?.split(/;\s*/).find((item) => item.startsWith(prefix));
+    if (!cookie) return;
+    try {
+      const data = JSON.parse(open(d, Buffer.from(cookie.slice(prefix.length), 'base64url')));
+      if (data.name === name && data.expires > +d.now()) return data;
+    } catch {
+      // Ignore malformed cookies and cookies from a previous key.
+    }
+  }
+  app.get('/', (r, res) => {
+    const flash = signupCookie(r, 'signup');
+    if (!flash) return html(res, ui.landing(d.config));
+    setSignupCookie(res, 'signup', 0);
+    if (flash.limited) res.code(429);
+    return html(res, ui.landing(d.config, flash.message, flash.contact));
+  });
+  app.get('/api/signup', (_r, res) => res.redirect('/', 303));
+  app.get('/inbox', (_r, res) => html(res, ui.inbox()));
+  app.get('/enter-code', (r, res) => {
+    const phone = signupCookie(r, 'sms')?.contact;
+    return phone && d.config.smsEnabled ? html(res, ui.inbox(phone)) : res.redirect('/', 303);
+  });
   app.get('/privacy', (_r, res) => html(res, ui.privacy()));
   app.get('/terms', (_r, res) => html(res, ui.terms()));
   app.get('/unsubscribe', (_r, res) => html(res, ui.instructions()));
@@ -65,7 +97,7 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
   app.post('/api/signup', async (r, res) => {
     const data = fields(r.body);
     const contact = str(data.contact);
-    const result = await queueSignup(
+    const outcome = await queueSignup(
       d,
       {
         contact,
@@ -73,12 +105,23 @@ export function registerCoreRoutes(app: FastifyInstance, d: D) {
         smsConsent: data.consent === 'yes',
       },
       context(r),
-    );
-    res.code(result.statusCode);
-    if (!wantsHtml(r)) return result;
-    if (result.statusCode !== 202) return html(res, ui.landing(d.config, result.message, contact));
+    ).catch((err) => {
+      if (!wantsHtml(r) || err.statusCode !== 429) throw err;
+      return result(429, 'Too many tries. Please wait a bit and try again.');
+    });
+    if (!wantsHtml(r)) return res.code(outcome.statusCode).send(outcome);
+    if (outcome.statusCode !== 202) {
+      setSignupCookie(res, 'signup', 60, {
+        contact: contact.slice(0, 254),
+        message: outcome.message,
+        limited: outcome.statusCode === 429,
+      });
+      return res.redirect('/', 303);
+    }
     // Only the submitted channel controls the view. No subscription lookup.
-    return html(res, ui.inbox(contact.includes('@') ? undefined : contact));
+    if (contact.includes('@')) return res.redirect('/inbox', 303);
+    setSignupCookie(res, 'sms', 900, { contact: contact.replace(/[\s()-]/g, '') });
+    return res.redirect('/enter-code', 303);
   });
   app.post('/api/confirm-code', (r, res) =>
     send(res, confirmCode(d, str(fields(r.body).contact), str(fields(r.body).code), context(r)), () =>

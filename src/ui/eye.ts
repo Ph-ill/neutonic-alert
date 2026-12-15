@@ -38,6 +38,7 @@ export const eyeDefs = `<svg aria-hidden="true" width="0" height="0" class="eye-
     <circle cx="50" cy="51" r="15" fill="#202125"/>
     <circle cx="44" cy="45" r="4.6" fill="white"/>
   </g>
+  <clipPath id="scaled-lids" clipPathUnits="objectBoundingBox"><use href="#almond" transform="scale(.01)"/></clipPath>
 </defs></svg>`;
 
 export const eye = `<svg class="eye" viewBox="0 0 100 100" aria-hidden="true">
@@ -48,3 +49,12 @@ export const eye = `<svg class="eye" viewBox="0 0 100 100" aria-hidden="true">
   </g>
   <path class="squint" d="M23 57Q50 24 77 57" stroke="#352235" stroke-width="9" stroke-linecap="round" fill="none"/>
 </svg>`;
+
+// Let the compositor move the eyelids and iris independently of the painted marble.
+export const animatedEye = `<i class="eye animated" aria-hidden="true">
+  <svg viewBox="0 0 100 100"><use href="#marble"/></svg>
+  <i class="blink">
+    <svg viewBox="0 0 100 100"><use href="#almond" fill="url(#pearl)" stroke="#57263d" stroke-width="2"/></svg>
+    <i class="lids"><svg class="gaze" viewBox="0 0 100 100"><use href="#iris"/></svg></i>
+  </i>
+</i>`;
