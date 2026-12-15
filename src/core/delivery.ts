@@ -1,3 +1,4 @@
+import { subscriberHtml, type Product } from '../ui/email.js';
 import { releaseAlertEmail, reserveEmail } from './email-budget.js';
 import { randomUUID } from 'node:crypto';
 import { EmailRejected, type TelegramResult } from '../adapters/ports.js';
@@ -24,18 +25,21 @@ function evidence(d: D, id: string) {
   return one<Finding>(d, eligible + ` AND f.product_key=(SELECT product_key FROM findings WHERE id=?)
     AND (f.decision!='overridden' OR f.id=?)`, id, id);
 }
-function publicText(f: Finding) {
+function publicProduct(f: Finding): Omit<Product, 'report'> {
   const { price, flavors, pack, packUnit } = JSON.parse(f.evidence_json);
-  return [
-    f.decision === 'overridden' ? 'Neutonic (manually verified)' : 'Neutonic',
-    f.retailer,
-    f.canonical_url,
-    flavors.join(', ') || 'Flavor not listed',
-    price + ' JPY',
-    pack && packUnit
+  return {
+    name: f.decision === 'overridden' ? 'Neutonic (manually verified)' : 'Neutonic',
+    retailer: f.retailer,
+    url: f.canonical_url,
+    flavours: flavors.join(', ') || 'Flavor not listed',
+    price: price + ' JPY',
+    pack: pack && packUnit
       ? pack + ' ' + ({ 缶: 'cans', 本: 'bottles', 個: 'items', パック: 'packs' }[packUnit as string] ?? packUnit)
       : 'Pack size not listed',
-  ].join('\n');
+  };
+}
+function publicText({ name, retailer, url, flavours, price, pack }: Omit<Product, 'report'>) {
+  return [name, retailer, url, flavours, price, pack].join('\n');
 }
 function coalesceTelegram(d: D, findingId: string, product: string) {
   const pending = rows<{ id: string }>(
@@ -148,7 +152,7 @@ export async function sendQueuedTelegram(d: D, job: string) {
   const findingId = JSON.parse(row.payload_json).text as string;
   const saved = row.message_text;
   const f = evidence(d, findingId);
-  const text = saved ?? (f ? publicText(f) : null);
+  const text = saved ?? (f ? publicText(publicProduct(f)) : null);
   if (text && !saved) run(d, 'UPDATE admin_jobs SET message_text=? WHERE id=?', text, job);
   if (!text) {
     run(d, "UPDATE admin_jobs SET status='failed',failed_at=? WHERE id=?", now(d), job);
@@ -225,6 +229,7 @@ async function sms(d: D, to: string, body: string) {
   return ((await res.json()) as { sid: string }).sid;
 }
 interface Message {
+  html?: string;
   text: string;
   items: (Pick<Finding, 'id' | 'product_key' | 'decision'> & { catalog_only: number })[];
 }
@@ -344,15 +349,18 @@ function prepare(d: D, id: string) {
   if (j.message_ciphertext) {
     message = JSON.parse(open(d, j.message_ciphertext));
   } else {
+    const products = items.map(f => ({ ...publicProduct(f), report: site + '/f/' + token + '/' + f.id }));
+    const sms = j.channel === 'sms';
+    const confirmation = confirm ? site + '/c/' + payload.secret : '';
     const body = confirm
-      ? (j.channel === 'sms' ? 'Confirmation code: ' + payload.secret : 'Confirm my alerts\n' + site + '/c/' + payload.secret)
-      : items.map(f => publicText(f) + '\nReport wrong alert: ' + site + '/f/' + token + '/' + f.id).join('\n\n');
-    const text = body + '\nUnsubscribe: ' + url + (j.channel === 'sms'
-      ? '\nReply STOP'
-      : '\nReply unsubscribe is unsupported.\n' + d.config.postalAddress +
-        '\nUnofficial fan alert page, not affiliated with Neutonic');
+      ? (sms ? 'Confirmation code: ' + payload.secret : 'Confirm my alerts\n' + confirmation)
+      : products.map(p => publicText(p) + '\nReport wrong alert: ' + p.report).join('\n\n');
+    const notice = sms ? 'Reply STOP'
+      : 'Reply unsubscribe is unsupported.\n' + d.config.postalAddress +
+        '\nUnofficial fan alert page, not affiliated with Neutonic';
     message = {
-      text,
+      text: body + '\nUnsubscribe: ' + url + '\n' + notice,
+      ...(!sms && { html: subscriberHtml(confirm ? confirmation : products, url, notice) }),
       items: items.map(({ id, product_key, decision, catalog_only }) => ({ id, product_key, decision, catalog_only })),
     };
     if (j.kind === 'new_subscriber' && items.some(f => f.decision === 'overridden')) j.kind = 'alert';
@@ -386,7 +394,8 @@ export async function sendQueuedEmail(d: D, id: string) {
         : await d.email.send({
             to,
             text,
-            html: '',
+            // Messages frozen before HTML support must replay their original request.
+            html: attempt.html ?? '',
             subject: confirm ? 'Confirm my alerts' : 'Neutonic Japan stock alert',
             unsubscribeUrl: url,
             idempotencyKey: id,
