@@ -12,6 +12,21 @@ const footer = (token: string, address = '') =>
 function check(message: EmailMessage) {
   const $ = load(message.html);
   expect($('html').attr('lang')).toBe('en');
+  expect($('body').hasClass('body')).toBe(true);
+  const css = $('style').text();
+  expect(css).toContain('u + .body .ink{background-image:linear-gradient(#391b10,#391b10)');
+  expect(css).toContain('background-clip:text');
+  expect(css).toContain('u + .body .secondary .ink{background-image:linear-gradient(#75245d,#75245d)');
+  expect(css).toContain('u + .body .gs{background:#000;mix-blend-mode:screen}');
+  expect(css).toContain('u + .body .gf{background:#000;mix-blend-mode:difference}');
+  expect($('.shop').css('background-image')).toBe('linear-gradient(#ffb6bd,#ffb6bd)');
+  expect($('.panel > div > .ink').first().text()).toBe('JAPAN ALERT');
+  $('h1, h2, .secondary').each((_, element) => {
+    expect($(element).children('.ink').text()).toBe($(element).text());
+  });
+  $('.card').each((_, element) => {
+    expect($(element).css('background-image')).toBe('linear-gradient(#fff5e5,#fff5e5)');
+  });
   expect($('title').text()).toBe(message.subject);
   expect($('img').attr('src')).toBe(site + '/assets/email-logo.png');
   expect($('img').attr('alt')).toBe('Neutonic Japan Alert');
@@ -31,13 +46,14 @@ function check(message: EmailMessage) {
     const buttons = $('td > a').parent();
     expect(buttons).toHaveLength($('.card').length || 1);
     buttons.each((_, button) => {
+      expect($(button).find('a > .gs > .gf').text()).toBe($(button).find('a').text());
       expect($(button).attr('bgcolor')).toBe('#166c9c');
       expect($(button).css('background-image')).toContain('linear-gradient');
       expect($(button).css('border-bottom')).toBe('5px solid #153e64');
     });
     expect($('a').last().attr('href')).toBe(message.unsubscribeUrl);
     expect($('a').last().text()).toBe('Unsubscribe');
-    expect($('body').text()).toContain("Replying won't unsubscribe you. Use the Unsubscribe link above.");
+    expect($('.panel > div > .ink').last().text()).toContain("Replying won't unsubscribe you. Use the Unsubscribe link above.");
     expect($('body').text()).toContain('pootonic™');
   }
   return $;
@@ -99,7 +115,7 @@ it.each(['alert', 'digest', 'new_subscriber'] as const)('renders the public fiel
   expect($('.card')).toHaveLength(items.length);
   items.forEach(([retailer], i) => {
     const card = $('.card').eq(i);
-    for (const field of [retailer, 'ピーチ', '5000 JPY', '12 cans']) expect(card.text()).toContain(field);
+    for (const field of [retailer, 'ピーチ', '5000 JPY', '12 cans']) expect(card.find('.ink').text()).toContain(field);
     expect(card.find('a').map((_, a) => $(a).text()).get()).toEqual(['View product', 'Report wrong alert']);
   });
 });
@@ -126,7 +142,7 @@ it('keeps all admin text, including JSON and markup, inert', async () => {
     expect(m).toMatchObject({ text, unsubscribeUrl: null, idempotencyKey: subject });
     const $ = check(m);
     expect($('h1').text()).toBe(subject);
-    expect($('.card').text()).toBe(text);
+    expect($('.card > .ink').text()).toBe(text);
   }
 });
 
